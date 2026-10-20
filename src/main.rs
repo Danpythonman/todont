@@ -10,6 +10,7 @@ mod notify;
 mod proto;
 mod server;
 mod service;
+mod show;
 mod sync;
 mod tui;
 
@@ -44,9 +45,24 @@ fn main() {
         Ok(c) => c,
         Err(e) => {
             eprintln!("td: {e}");
+            if let config::ConfigError::Read { source, .. } = &e
+                && source.kind() == std::io::ErrorKind::PermissionDenied
+            {
+                eprintln!(
+                    "It's only readable by root; try again with \
+                     sudo \"$(command -v td)\" …"
+                );
+            }
             std::process::exit(78); // EX_CONFIG
         }
     };
+    if let Some(cli::Command::Config {
+        action: cli::ConfigAction::Show { .. },
+    }) = &args.cmd
+    {
+        print!("{}", show::show(&config));
+        return;
+    }
     if let Some(cli::Command::Service { action }) = &args.cmd {
         let result = match action {
             cli::ServiceAction::Install { system } => {

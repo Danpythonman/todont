@@ -602,19 +602,14 @@ fn next_steps<R: BufRead, W: Write>(
     s: &ServerSetup,
 ) -> Result<(), InitError> {
     let port = s.listen.rsplit(':').next().unwrap_or("8787");
-    let loopback = ["127.", "[::1]", "localhost:"]
-        .iter()
-        .any(|p| s.listen.starts_with(p));
-    let host = std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .map(|h| h.trim().to_string())
-        .unwrap_or_else(|_| "this-host".into());
-    let url = if loopback {
-        "https://<your-url>".to_string()
-    } else {
-        format!("http://{host}:{port}")
-    };
+    let lan = crate::show::lan_url(&s.listen);
+    let loopback = lan.is_none();
+    let url = lan.unwrap_or_else(|| "https://<your-url>".into());
     p.say("\nNext:")?;
-    p.say("  1. Start it:  td serve   (or install deploy/todont.service)")?;
+    p.say(
+        "  1. Start it:  td service install   (add --system, as root, for a \
+         system-wide service; or `td serve` to try it)",
+    )?;
     if loopback {
         p.say(&format!(
             "  2. It only listens locally. To reach it from other devices, \
@@ -628,6 +623,7 @@ fn next_steps<R: BufRead, W: Write>(
         "  3. On each other device:\n     td init --url {url} --token {}",
         s.token
     ))?;
+    p.say("  `td config show` prints these values again later.")?;
     Ok(())
 }
 

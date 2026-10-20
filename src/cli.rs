@@ -102,6 +102,11 @@ pub enum Command {
         #[command(subcommand)]
         action: ServiceAction,
     },
+    /// Show the config, e.g. the token and ntfy topic for other devices.
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
+    },
     /// First-time setup: write config.toml for this device or the server.
     Init {
         /// Set up the sync server and ntfy notifier instead of a client.
@@ -122,6 +127,17 @@ pub enum Command {
         /// With --server: write the system-wide /etc/todont/config.toml
         /// (as root), for `td service install --system`.
         #[arg(long, requires = "server")]
+        system: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ConfigAction {
+    /// Print the current settings, secrets included, and the `td init`
+    /// command that sets up another device.
+    Show {
+        /// Read the system-wide /etc/todont/config.toml (as root).
+        #[arg(long)]
         system: bool,
     },
 }
@@ -152,6 +168,7 @@ impl Command {
                 | Command::Sync
                 | Command::Serve
                 | Command::Service { .. }
+                | Command::Config { .. }
                 | Command::Init { .. }
         )
     }
@@ -172,6 +189,9 @@ impl Cli {
             Some(Command::Init { system, .. }) => *system,
             Some(Command::Service {
                 action: ServiceAction::Install { system },
+            }) => *system,
+            Some(Command::Config {
+                action: ConfigAction::Show { system },
             }) => *system,
             _ => false,
         };
@@ -288,6 +308,7 @@ fn dispatch(cmd: &Command, app: &mut App) -> Result<(), CoreError> {
         Command::Sync
         | Command::Serve
         | Command::Service { .. }
+        | Command::Config { .. }
         | Command::Init { .. } => {
             unreachable!("handled by caller")
         }

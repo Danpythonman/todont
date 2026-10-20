@@ -17,6 +17,7 @@ Everything is one binary, `td`:
 | `td rm 3` | delete |
 | `td sync` | sync now |
 | `td init [--server]` | first-time setup (writes the config) |
+| `td config show [--system]` | print the config: token, ntfy topic, setup command |
 | `td serve` | run the sync server and notifier |
 | `td service install` / `uninstall` `[--system]` | run `td serve` as a systemd service |
 
@@ -156,6 +157,11 @@ The server speaks plain HTTP and listens on `127.0.0.1:8787` by default,
 so at first only the machine itself can reach it. Pick one:
 - **Tailscale (recommended):** `tailscale serve --bg 8787` gives you
   `https://<host>.<tailnet>.ts.net`, reachable only by your own devices.
+- **Cloudflare Tunnel:** point a named tunnel's public hostname at
+  `http://localhost:8787` and use `https://<that hostname>`. It needs no
+  open ports, and Cloudflare handles HTTPS. Don't put Cloudflare Access
+  in front of it: `td` can't do its browser login, and the sync token
+  already guards every request.
 - **Reverse proxy:** e.g. Caddy's `todo.example.com { reverse_proxy
   127.0.0.1:8787 }`, for HTTPS on your own domain.
 - **Home network only:** set `listen = "0.0.0.0:8787"` (or answer that in
@@ -171,7 +177,10 @@ without auth, for uptime checks.
 td init --url https://todo.example.net --token <token from the server>
 ```
 
-Or run plain `td init` to be asked for them. It writes
+To get the URL and token, run `td config show` on the server (with
+`sudo "$(command -v td)" config show --system` for a system-wide install).
+It prints this exact command, along with the ntfy topic to subscribe to on
+your phone. Or run plain `td init` to be asked for them. It writes
 `~/.config/todont/config.toml` (or `--config` / `$TODONT_CONFIG`) and does a
 first sync to check that the URL and token work.
 
@@ -288,6 +297,7 @@ came due, the first message says "Overdue by …" instead of "Due now".
 | `src/server.rs`, `src/sql/server/` | sync server |
 | `src/service.rs` | `td service`: systemd user and system units |
 | `src/init.rs` | `td init`: first-run config |
+| `src/show.rs` | `td config show` |
 | `src/notify.rs` | ntfy notifier |
 | `src/config.rs` | `config.toml` |
 

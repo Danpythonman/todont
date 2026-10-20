@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1
+
+- **`td config show`** prints the current settings in plain words,
+  secrets included, and the exact `td init --url … --token …` command for
+  setting up another device. `--system` reads `/etc/todont/config.toml`.
+- `td init --server` now suggests `td service install` to start the
+  server, instead of the old `deploy/` unit file.
+- If the config is readable only by root, `td` now says to rerun it with
+  sudo.
+
 ## 0.2.0
 
 - **Version checks.** Every sync now carries both sides' todont version

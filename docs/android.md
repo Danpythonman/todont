@@ -199,3 +199,83 @@ Decisions made while building, beyond the requirements above.
   token can register one.
 - **Server migration 3** adds the `push` table. Tested on a copy of a real
   version-2 server database.
+
+### Phase 3: JNI bridge and a working, unstyled app
+
+**Layout**
+
+- `android/jni/` is the bridge crate (`todont-android`, a workspace member
+  with `publish = false`). It builds `libtodont.so`.
+- `android/` is the Gradle project; the app is `com.daniel.todont`. It
+  uses the same toolchain as Note to Self: AGP 9.5.1 with its built-in
+  Kotlin, Gradle 9.6, compileSdk 37, minSdk 29.
+
+**The bridge**
+
+- **One JNI function.** `Core.call(json) -> json`, and Rust dispatches on
+  an `op` field. Adding an operation needs no JNI glue, and the logic
+  (`bridge.rs`) is plain Rust with host-side tests.
+- **Uses `jni` 0.21.1,** not 0.22. 0.22 reworked the API, and this bridge
+  only needs one string-in, string-out function.
+- **Remind and Nag travel as their raw stored numbers** (`null` =
+  default). The pickers get their presets and labels from the core
+  (`choices`), so the app and the TUI offer the same options.
+- **Wording lives in the bridge.** Sync errors and version notes say
+  "update the app" instead of `td`'s "cargo install todont".
+  Notification text matches the ntfy notifier's ("Overdue by 2h (due
+  today 17:00)").
+- **The edit form gets an exact date.** It's pre-filled with
+  `YYYY-MM-DD HH:MM` (field `due_edit`), as the TUI's form is, not the
+  display text. The display text doesn't parse back: an overdue
+  "Oct 12 09:00" would become next year's.
+- **Time zone from the phone.** The app passes `TimeZone.getDefault().id`
+  at open, and again on every resume, in case you travel.
+  - Verified on the emulator: switching it to Asia/Tokyo shifted due
+    times correctly. jiff reads Android's own time-zone database, so it
+    bundles none.
+
+**Size**
+
+- **Release APK: 892 KB.** That's 837 KB of compressed native library plus
+  29 KB of app code.
+- **Size-first Rust profile** (`[profile.android]`): `opt-level = "z"`,
+  LTO, one codegen unit, and `panic = "abort"`. Unwinding can't cross
+  into the JVM anyway.
+- **Unused SQLite features left out.** FTS3/5, R-tree, dbstat, stat4,
+  column metadata, extension loading, soundex, deprecated APIs, shared
+  cache, the progress callback and the authorizer. The Gradle task sets
+  this through `LIBSQLITE3_FLAGS`; it took the library from 1.9 MB to
+  1.58 MB.
+  - All core tests pass with these flags.
+  - `SQLITE_DQS=0` also turns double-quoted string literals into errors.
+    todont's SQL doesn't use them.
+- **The library is stored compressed** (`useLegacyPackaging`) and
+  extracted at install. That's about half the download size, for 1.6 MB
+  on disk.
+- **CPU architectures.** Release builds are arm64 only, for the phone.
+  Debug builds add x86_64 for the emulator.
+- **Build wiring.** Gradle builds the Rust library by running
+  `cargo ndk` (tasks `cargoDebug` / `cargoRelease`). `./gradlew
+  installDebug` does everything.
+- **Signing.** Release builds are signed with the debug key, like Note to
+  Self: a personal build.
+
+**Behavior**
+
+- **Sync** works like `td`: on opening the app, after every change, and on
+  the Sync button. A failed sync shows its reason, and unsynced tasks show
+  ○ until the next sync succeeds.
+- **Plain `http://` is allowed** (`usesCleartextTraffic`), because the
+  README supports a home-network `http://` server. Settings warns when
+  the address isn't encrypted, using the README's wording.
+- **Only delete asks for confirmation.** Completing a task doesn't ask,
+  since the checkbox undoes it. The TUI confirms both because a single
+  key does it there.
+- **Setup link.** `td config show` now also prints
+  `todont://setup?url=…&token=…` (percent-encoded). Opening it on the
+  phone fills in Settings. It's only printed when there's an address other
+  devices can reach, matching the `td init` line above it.
+- **Not tested on the A52 yet.** Tested on the Android 17 emulator: add
+  (with the live due preview), a bad date, edit (the due date is kept
+  exactly), done, delete, show done, offline, a setup link on a fresh
+  install, and syncing with `td` both ways.

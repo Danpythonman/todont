@@ -26,6 +26,31 @@ fn is_local(url: &str) -> bool {
         .any(|p| rest.starts_with(p))
 }
 
+/// The link that fills in the Android app's sync settings.
+pub fn setup_link(url: &str, token: &str) -> String {
+    format!(
+        "todont://setup?url={}&token={}",
+        percent_encode(url),
+        percent_encode(token)
+    )
+}
+
+/// Encodes everything but RFC 3986's unreserved characters.
+fn percent_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'.'
+            | b'_'
+            | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 fn row(out: &mut String, label: &str, value: &str) {
     out.push_str(&format!("  {label:<13} {value}\n"));
 }
@@ -101,8 +126,14 @@ pub fn show(config: &Config) -> String {
             });
         out.push_str("\nTo set up another device:\n");
         match url {
-            Some(url) => out
-                .push_str(&format!("  td init --url {url} --token {token}\n")),
+            Some(url) => {
+                out.push_str(&format!(
+                    "  td init --url {url} --token {token}\n\n\
+                     On the Android app, open this link (e.g. send it to \
+                     yourself):\n  {}\n",
+                    setup_link(&url, token)
+                ));
+            }
             None => out.push_str(&format!(
                 "  td init --url https://<your-url> --token {token}\n  \
                  (use the address other devices reach this server at, \
@@ -174,5 +205,14 @@ mod tests {
         let out = show(&parse(""));
         assert!(out.contains("Nothing configured yet"));
         assert!(!out.contains("td init --url"));
+    }
+
+    #[test]
+    fn setup_link_is_encoded() {
+        assert_eq!(
+            setup_link("https://todo.example.net:8443/x", "a+b/c=d"),
+            "todont://setup?url=https%3A%2F%2Ftodo.example.net%3A8443%2Fx\
+             &token=a%2Bb%2Fc%3Dd"
+        );
     }
 }

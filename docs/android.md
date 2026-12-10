@@ -279,3 +279,81 @@ Decisions made while building, beyond the requirements above.
   (with the live due preview), a bad date, edit (the due date is kept
   exactly), done, delete, show done, offline, a setup link on a fresh
   install, and syncing with `td` both ways.
+
+### Phase 4: notifications
+
+**Ported from Note to Self** (tested on the phone there), rewritten for
+the platform `Notification.Builder` so there's still no AndroidX.
+
+- **Sticky reminders.** `ongoing`, plus a delete intent that re-posts the
+  reminder at once when it's swiped away. Only **Done** clears it;
+  tapping it opens the task.
+- **DND channel only once access is granted.** A DND-bypassing channel
+  created *before* access is granted silently loses the bypass for good.
+  So reminders use `reminders` until access is granted, and then
+  `reminders_dnd`.
+- **One group per task,** so Android 14 doesn't bundle them.
+  - Android 17 (the emulator) stacks them anyway, as it did for Note to
+    Self.
+- **Exact alarms.** `USE_EXACT_ALARM`, plus `SCHEDULE_EXACT_ALARM` for
+  Android 12, and `setExactAndAllowWhileIdle`.
+- **Silent re-posts.** Re-posting after a swipe, reboot or look change is
+  silent. The platform builder has no `setSilent`, so the app does what
+  AndroidX does: the notification only alerts for a group summary, which
+  never comes.
+
+**Design**
+
+- **No notification state in the app.** `Notify.refresh` asks the core
+  what's due (`notifications_due`) and what should be showing
+  (`showing`), then:
+  - shows what's due and records it;
+  - cancels whatever else is on screen (done, deleted or rescheduled,
+    maybe on another device);
+  - re-posts what should be showing but isn't;
+  - sets **one** exact alarm for `next_alarm`.
+- **When it runs.** After every sync, edit, done or delete; on opening
+  the app; on the alarm; and on boot, app update, clock change and time
+  zone change. An alarm time that has already passed fires at once, so a
+  task added already due shows its reminder right away.
+- **Two channels.** Reminders are high importance and break through DND.
+  Nags are high importance, respect DND, and re-post over the same
+  notification (same id), so each task has one entry in the shade.
+- **Wording differs from ntfy on purpose.** A phone notification stays on
+  screen, so a reminder names the due time ("Due today 17:00") instead of
+  counting down ("Due in 3m" goes stale; seen on the emulator).
+  - Overdue notifications say "Overdue by 2h (due today 17:00)", as of
+    that post. Each nag re-posts with fresh text.
+  - A nag is always worded as overdue. The ntfy wording said "Due now"
+    for a nag within 5 minutes of the due time.
+  - Known nit: re-painting a showing notification (e.g. after changing
+    the look) words it as of that moment, with the 5-minute grace. Right
+    after a nag, that can turn "Overdue by 4m" back into "Due today
+    21:20" until the next nag.
+- **The look is one global icon and color** (Note to Self's 16 icons and
+  10 colors), chosen in Settings. Changing it re-paints what's showing.
+  - The default is a red bell, provisionally; that's for the styling
+    session.
+- **Permissions and settings.** The app asks for notification permission
+  on first launch. Settings shows whether notifications are on and
+  whether reminders break through DND, with buttons for:
+  - notification permission;
+  - DND access;
+  - the app's battery page, for Samsung (set it to Unrestricted);
+  - a test reminder.
+
+**Tested on the emulator (Android 17):**
+
+- a reminder 5 minutes before due posted at once on the DND channel
+  (`mBypassDnd=true`);
+- a swipe-away (logged as a user cancel, reason 2) was re-posted at once;
+- under priority DND, the reminder was not intercepted, while the nag was
+  (`mIntercept=true`);
+- a 1-minute nag re-alerted the same notification on time;
+- Done completed the task, which reached `td` on the laptop;
+- a task completed in `td` disappeared from the phone after a sync;
+- after an app update and after a reboot, the sticky reminder came back
+  without opening the app;
+- changing the color and icon re-painted it.
+
+The release APK is now 920 KB.

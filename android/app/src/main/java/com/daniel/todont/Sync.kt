@@ -46,6 +46,13 @@ object Sync {
     fun now(ctx: Context): SyncResult {
         if (!Settings.configured(ctx)) return SyncResult(false, "Sync isn't set up.")
         Core.open(ctx)
+        val result = exchangeAll(ctx)
+        // Pulled changes may add, move or finish reminders.
+        Notify.refresh(ctx)
+        return result
+    }
+
+    private fun exchangeAll(ctx: Context): SyncResult {
         return try {
             // A replaced server makes the core reset and ask again, once.
             repeat(3) {

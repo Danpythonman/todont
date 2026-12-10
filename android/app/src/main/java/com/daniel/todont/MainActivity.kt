@@ -1,6 +1,9 @@
 package com.daniel.todont
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
@@ -22,6 +25,11 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         Core.open(this)
+        if (Build.VERSION.SDK_INT >= 33 && savedInstanceState == null &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
         status = findViewById(R.id.status)
         showDone = findViewById(R.id.show_done)
         adapter = TaskAdapter()
@@ -40,6 +48,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         Core.refreshTimeZone()
+        Notify.refresh(this)
         refresh()
         sync(announce = false)
     }
@@ -95,6 +104,7 @@ class MainActivity : Activity() {
                 isChecked = t.done
                 setOnCheckedChangeListener { _, checked ->
                     Core.request("done", "id" to t.id, "done" to checked)
+                    Notify.refresh(this@MainActivity)
                     refresh()
                     sync(announce = false)
                 }

@@ -1,10 +1,18 @@
 package com.daniel.todont
 
+import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 
@@ -47,6 +55,8 @@ class SettingsActivity : Activity() {
                 showDefaults()
             }
         }
+        setUpNotifications()
+
         findViewById<Button>(R.id.save_defaults).setOnClickListener {
             val l = lead.text.toString().toIntOrNull()
             val n = nag.text.toString().toIntOrNull()
@@ -55,8 +65,74 @@ class SettingsActivity : Activity() {
                 return@setOnClickListener
             }
             Core.request("set_defaults", "lead" to l, "nag" to n)
+            Notify.refresh(this)
             Toast.makeText(this, "Saved.", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        showNotificationStatus()
+    }
+
+    private fun setUpNotifications() {
+        findViewById<Button>(R.id.allow_notifications).setOnClickListener {
+            if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+            } else {
+                startActivity(
+                    Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                )
+            }
+        }
+        findViewById<Button>(R.id.allow_dnd).setOnClickListener {
+            startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+        }
+        findViewById<Button>(R.id.battery).setOnClickListener {
+            startActivity(
+                Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData(Uri.fromParts("package", packageName, null))
+            )
+        }
+        val icon = findViewById<Spinner>(R.id.icon)
+        val color = findViewById<Spinner>(R.id.color)
+        icon.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, NotifIcon.entries.map { it.label })
+        color.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, NotifColor.entries.map { it.label })
+        icon.setSelection(Look.icon(this).ordinal)
+        color.setSelection(Look.color(this).ordinal)
+        val save = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                val changed = icon.selectedItemPosition != Look.icon(this@SettingsActivity).ordinal ||
+                    color.selectedItemPosition != Look.color(this@SettingsActivity).ordinal
+                if (!changed) return
+                Look.set(this@SettingsActivity, NotifIcon.entries[icon.selectedItemPosition], NotifColor.entries[color.selectedItemPosition])
+                // Re-post what's showing in the new look.
+                Notify.repaint(this@SettingsActivity)
+            }
+
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+        icon.onItemSelectedListener = save
+        color.onItemSelectedListener = save
+        findViewById<Button>(R.id.test).setOnClickListener { Notify.test(this) }
+    }
+
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, perms, results)
+        showNotificationStatus()
+        Notify.refresh(this)
+    }
+
+    private fun showNotificationStatus() {
+        val lines = listOf(
+            if (Notify.canPost(this)) "✓ Notifications are on." else "✗ Notifications are off.",
+            if (Notify.hasDndAccess(this)) "✓ Reminders break through Do Not Disturb."
+            else "✗ Reminders are silenced by Do Not Disturb.",
+        )
+        findViewById<TextView>(R.id.notif_status).text = lines.joinToString("\n")
     }
 
     /** todont://setup?url=…&token=…, printed by `td config show`. */

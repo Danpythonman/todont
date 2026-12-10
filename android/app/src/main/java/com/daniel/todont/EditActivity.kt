@@ -70,6 +70,7 @@ class EditActivity : Activity() {
                 .setMessage("Delete \"${existing?.title}\"?")
                 .setPositiveButton("Delete") { _, _ ->
                     Core.request("remove", "id" to id)
+                    Notify.refresh(this)
                     Sync.inBackground(this)
                     finish()
                 }
@@ -131,6 +132,7 @@ class EditActivity : Activity() {
             field.requestFocus()
             return
         }
+        Notify.refresh(this)
         Sync.inBackground(this)
         finish()
     }

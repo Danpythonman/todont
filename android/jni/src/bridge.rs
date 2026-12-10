@@ -367,17 +367,21 @@ fn due_edit(t: &Task, now: &Zoned) -> Option<String> {
     )
 }
 
-/// A notification's wording, as the server's ntfy notifier words it.
+/// A notification's wording. Unlike an ntfy push, a phone notification
+/// stays on screen, so a reminder names the due time instead of counting
+/// down to it ("Due in 3m" would soon be wrong). Overdue ones say by how
+/// much, as of this post; each nag posts again with fresh text.
 fn notification(t: &Task, kind: Option<Kind>, now: &Zoned) -> Value {
     let due = t.due.unwrap_or_default();
     let when = due_text(t, now).unwrap_or_default();
     let late = now.timestamp().as_second() - due;
-    let text = if late > 5 * 60 {
+    // Within this of the due time, a reminder isn't "overdue" yet (as the
+    // server's notifier has it).
+    const GRACE: i64 = 5 * 60;
+    let text = if late > GRACE || (kind == Some(Kind::Nag) && late > 0) {
         format!("Overdue by {} (due {when})", due::span(late))
-    } else if late >= 0 {
-        format!("Due now ({when})")
     } else {
-        format!("Due in {} ({when})", due::span(-late))
+        format!("Due {when}")
     };
     json!({
         "id": t.id,
@@ -510,7 +514,9 @@ mod tests {
             call(&mut s, json!({"op": "notifications_due"}))["ok"].clone();
         assert_eq!(due[0]["id"], id);
         assert_eq!(due[0]["nag"], false);
-        assert!(due[0]["text"].as_str().unwrap().starts_with("Due in"));
+        // Names the due time ("Due today 21:21"), never counts down.
+        let text = due[0]["text"].as_str().unwrap();
+        assert!(text.starts_with("Due ") && !text.contains(" in "), "{text}");
         call(&mut s, json!({"op": "record_notified", "id": id}));
         let showing = call(&mut s, json!({"op": "showing"}))["ok"].clone();
         assert_eq!(showing[0]["id"], id);

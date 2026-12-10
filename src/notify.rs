@@ -113,13 +113,13 @@ pub fn message(
         .unwrap_or_default();
     let late = now - n.due;
     let (body, priority, tag) = if late > LATE_GRACE_SECS {
-        let body = format!("Overdue by {} (due {when})", humanize(late));
+        let body = format!("Overdue by {} (due {when})", due::span(late));
         let priority = if n.kind == Kind::Nag { 3 } else { 4 };
         (body, priority, "warning")
     } else if late >= 0 {
         (format!("Due now ({when})"), 4, "alarm_clock")
     } else {
-        let body = format!("Due in {} ({when})", humanize(-late));
+        let body = format!("Due in {} ({when})", due::span(-late));
         (body, 4, "alarm_clock")
     };
     Message {
@@ -128,19 +128,6 @@ pub fn message(
         message: body,
         priority,
         tags: vec![tag],
-    }
-}
-
-/// "45s", "5m", "2h", "2h 5m", "3d", "3d 4h".
-fn humanize(secs: i64) -> String {
-    let (d, h, m) = (secs / 86_400, secs / 3_600 % 24, secs / 60 % 60);
-    match (d, h, m) {
-        (0, 0, 0) => format!("{secs}s"),
-        (0, 0, m) => format!("{m}m"),
-        (0, h, 0) => format!("{h}h"),
-        (0, h, m) => format!("{h}h {m}m"),
-        (d, 0, _) => format!("{d}d"),
-        (d, h, _) => format!("{d}d {h}h"),
     }
 }
 
@@ -385,13 +372,5 @@ mod tests {
                 .iter()
                 .all(|s| s.starts_with("nag only"))
         );
-    }
-
-    #[test]
-    fn humanize_units() {
-        assert_eq!(humanize(45), "45s");
-        assert_eq!(humanize(300), "5m");
-        assert_eq!(humanize(2 * HOUR + 300), "2h 5m");
-        assert_eq!(humanize(3 * 86_400 + 4 * HOUR), "3d 4h");
     }
 }

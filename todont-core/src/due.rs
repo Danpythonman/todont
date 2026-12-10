@@ -267,6 +267,20 @@ pub fn describe(due: Timestamp, now: &Zoned) -> String {
     format!("{day} {}", due.strftime("%H:%M"))
 }
 
+/// A length of time in at most two units: "45s", "5m", "2h", "2h 5m",
+/// "3d", "3d 4h".
+pub fn span(secs: i64) -> String {
+    let (d, h, m) = (secs / 86_400, secs / 3_600 % 24, secs / 60 % 60);
+    match (d, h, m) {
+        (0, 0, 0) => format!("{secs}s"),
+        (0, 0, m) => format!("{m}m"),
+        (0, h, 0) => format!("{h}h"),
+        (0, h, m) => format!("{h}h {m}m"),
+        (d, 0, _) => format!("{d}d"),
+        (d, h, _) => format!("{d}d {h}h"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use jiff::{civil::date, tz::TimeZone};
@@ -409,5 +423,14 @@ mod tests {
         assert_eq!(describe(at(2026, 10, 2, 9, 0), &n), "Fri 09:00");
         assert_eq!(describe(at(2026, 11, 3, 9, 0), &n), "Nov 03 09:00");
         assert_eq!(describe(at(2027, 1, 5, 9, 0), &n), "2027-01-05 09:00");
+    }
+
+    #[test]
+    fn span_units() {
+        const HOUR: i64 = 3_600;
+        assert_eq!(span(45), "45s");
+        assert_eq!(span(300), "5m");
+        assert_eq!(span(2 * HOUR + 300), "2h 5m");
+        assert_eq!(span(3 * 86_400 + 4 * HOUR), "3d 4h");
     }
 }

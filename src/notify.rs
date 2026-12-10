@@ -271,6 +271,7 @@ mod tests {
             &SyncRequest {
                 cursor: 0,
                 changes: vec![c],
+                push: None,
             },
         )
         .unwrap();

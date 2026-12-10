@@ -262,6 +262,89 @@ mod tests {
         assert_eq!(app.defaults().unwrap(), DEFAULTS);
     }
 
+    /// Starts a fake UnifiedPush endpoint. Each POST sends its path down
+    /// the returned channel; `/gone` answers 410 like an unregistered app.
+    fn start_push_receiver() -> (SocketAddr, std::sync::mpsc::Receiver<String>)
+    {
+        use axum::http::{StatusCode, Uri};
+        let (hits_tx, hits) = std::sync::mpsc::channel();
+        let (addr_tx, addr_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(async move {
+                let app = axum::Router::new().fallback(move |uri: Uri| {
+                    let hits_tx = hits_tx.clone();
+                    async move {
+                        let path = uri.path().to_string();
+                        let gone = path == "/gone";
+                        hits_tx.send(path).unwrap();
+                        if gone {
+                            StatusCode::GONE
+                        } else {
+                            StatusCode::OK
+                        }
+                    }
+                });
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                    .await
+                    .unwrap();
+                addr_tx.send(listener.local_addr().unwrap()).unwrap();
+                axum::serve(listener, app).await.unwrap();
+            });
+        });
+        (addr_rx.recv().unwrap(), hits)
+    }
+
+    #[test]
+    fn changes_push_other_devices() {
+        let cfg = cfg(start_server());
+        let (push_addr, hits) = start_push_receiver();
+        let endpoint = |name: &str| format!("http://{push_addr}/{name}");
+        let wait = Duration::from_secs(3);
+
+        let mut phone = App::open_in_memory().unwrap();
+        phone.set_push_endpoint(Some(&endpoint("phone"))).unwrap();
+        let mut gone = App::open_in_memory().unwrap();
+        gone.set_push_endpoint(Some(&endpoint("gone"))).unwrap();
+        let mut laptop = App::open_in_memory().unwrap();
+        sync(&mut phone, &cfg).unwrap();
+        sync(&mut gone, &cfg).unwrap();
+        assert!(hits.try_recv().is_err(), "nothing changed yet");
+
+        // The laptop's change pokes both phones, but not the laptop.
+        laptop.add("milk", None).unwrap();
+        sync(&mut laptop, &cfg).unwrap();
+        let mut got = [
+            hits.recv_timeout(wait).unwrap(),
+            hits.recv_timeout(wait).unwrap(),
+        ];
+        got.sort();
+        assert_eq!(got, ["/gone", "/phone"]);
+
+        // A sync with no changes pokes no one, and the phone's own change
+        // doesn't poke the phone.
+        sync(&mut laptop, &cfg).unwrap();
+        phone.add("eggs", None).unwrap();
+        sync(&mut phone, &cfg).unwrap();
+        let quiet = Duration::from_millis(300);
+        let got: Vec<_> =
+            std::iter::from_fn(|| hits.recv_timeout(quiet).ok()).collect();
+        assert!(got.iter().all(|p| p == "/gone"), "{got:?}");
+
+        // "gone" answered 410, so the server forgets it (in the
+        // background): soon, changes reach the phone only.
+        for i in 0.. {
+            assert!(i < 50, "the 410 endpoint was never forgotten");
+            laptop.add("tea", None).unwrap();
+            sync(&mut laptop, &cfg).unwrap();
+            let got: Vec<_> =
+                std::iter::from_fn(|| hits.recv_timeout(quiet).ok()).collect();
+            if got == ["/phone"] {
+                break;
+            }
+        }
+    }
+
     #[test]
     fn newer_edit_wins() {
         let cfg = cfg(start_server());
@@ -344,6 +427,7 @@ mod tests {
             .send_json(SyncRequest {
                 cursor: 0,
                 changes: vec![],
+                push: None,
             })
             .unwrap();
         let protocol = resp.headers().get(PROTOCOL_HEADER).unwrap();

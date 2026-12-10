@@ -166,3 +166,36 @@ Decisions made while building, beyond the requirements above.
   carries the defaults, and unsubscribe the ntfy *app* from the reminder
   topic. The ntfy app stays installed as the UnifiedPush distributor for
   the "sync now" push.
+
+### Phase 2: the server's "sync now" push
+
+- **Registration happens in the sync request.** The request carries an
+  optional `push` field with the device's UnifiedPush endpoint. There's no
+  separate endpoint to call.
+  - The core reads it from local `meta` (`App::set_push_endpoint`), so the
+    app sets it once.
+  - Older servers ignore the field, so there's no protocol bump.
+- **Who gets pushed.** When a sync actually changes something on the
+  server (a newer version of a task lands), every registered endpoint
+  except the sender's gets a POST.
+  - The body is just `sync` and it's sent with `TTL: 86400`; the content
+    is ignored.
+  - A sync that changes nothing pushes nothing.
+  - `td` clients send no endpoint, but their changes still push the phone.
+- **No encryption.** The message carries no task data and has no deadline,
+  so the Web Push encryption UnifiedPush recommends isn't needed. Going
+  through public ntfy.sh in the clear reveals nothing except that a sync
+  happened.
+- **Sent in the background.** Pushes go out from a thread, so they never
+  delay the sync reply.
+  - A failed push is simply not retried; the next change, or the phone's
+    periodic sync, catches it up.
+- **Cleanup.**
+  - A 404 or 410 reply means the app unregistered (the UnifiedPush
+    convention), so the server forgets that endpoint.
+  - Endpoints that haven't synced in 30 days are dropped.
+- **Validation.** Since the server POSTs to a URL a client gave it, it only
+  accepts `http(s)://` URLs up to 2 KB. Only clients holding the sync
+  token can register one.
+- **Server migration 3** adds the `push` table. Tested on a copy of a real
+  version-2 server database.

@@ -129,6 +129,7 @@ pub fn start_as(app: &App, protocol: u32) -> Result<Request, CoreError> {
     let body = serde_json::to_string(&SyncRequest {
         cursor,
         changes: changes.clone(),
+        push: app.push_endpoint()?,
     })
     .expect("a SyncRequest always serializes");
     Ok(Request {

@@ -77,6 +77,11 @@ pub struct Change {
 pub struct SyncRequest {
     pub cursor: i64,
     pub changes: Vec<Change>,
+    /// This device's UnifiedPush endpoint: the server POSTs to it when
+    /// another device changes something, so this one syncs right away.
+    /// Absent from older clients, and from devices without push.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

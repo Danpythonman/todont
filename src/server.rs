@@ -14,7 +14,7 @@ use axum::{
 use rusqlite::{Connection, params};
 
 use crate::config::Config;
-use crate::notify;
+use crate::{notify, push};
 use todont_core::schedule::Defaults;
 
 use crate::proto::{self, Change, SyncRequest, SyncResponse};
@@ -22,6 +22,7 @@ use crate::proto::{self, Change, SyncRequest, SyncResponse};
 const MIGRATIONS: &[&str] = &[
     include_str!("sql/server/schema.sql"),
     include_str!("sql/server/migrate_2.sql"),
+    include_str!("sql/server/migrate_3.sql"),
 ];
 const UPSERT_TASK: &str = include_str!("sql/server/upsert_task.sql");
 const CHANGES_SINCE: &str = include_str!("sql/server/changes_since.sql");
@@ -77,15 +78,27 @@ fn init(mut conn: Connection) -> rusqlite::Result<Connection> {
 
 /// Applies a client's changes and returns what it's missing. One
 /// transaction, so concurrent clients see consistent cursors.
+#[cfg(test)]
 pub fn apply(
     conn: &mut Connection,
     req: &SyncRequest,
 ) -> rusqlite::Result<SyncResponse> {
+    Ok(apply_and_register(conn, req, 0)?.0)
+}
+
+/// [`apply`], plus push bookkeeping for a sync at `now` (unix seconds):
+/// also returns the endpoints to poke because something changed.
+fn apply_and_register(
+    conn: &mut Connection,
+    req: &SyncRequest,
+    now: i64,
+) -> rusqlite::Result<(SyncResponse, Vec<String>)> {
     let tx = conn.transaction()?;
-    let mut seq: i64 =
+    let start: i64 =
         tx.query_row("SELECT COALESCE(MAX(seq), 0) FROM task", [], |r| {
             r.get(0)
         })?;
+    let mut seq = start;
     {
         let mut upsert = tx.prepare_cached(UPSERT_TASK)?;
         for c in &req.changes {
@@ -113,13 +126,15 @@ pub fn apply(
         [],
         |r| r.get(0),
     )?;
+    let targets = push::register(&tx, req.push.as_deref(), seq > start, now)?;
     tx.commit()?;
-    Ok(SyncResponse {
+    let resp = SyncResponse {
         server_id,
         cursor: seq,
         changes,
         defaults: None,
-    })
+    };
+    Ok((resp, targets))
 }
 
 pub struct Shared {
@@ -236,8 +251,13 @@ async fn sync(
     let pushed = req.changes.len();
     let result = tokio::task::spawn_blocking(move || {
         let mut conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let mut resp = apply(&mut conn, &req)?;
+        let now = jiff::Timestamp::now().as_second();
+        let (mut resp, targets) = apply_and_register(&mut conn, &req, now)?;
         resp.defaults = state.defaults;
+        drop(conn);
+        if !targets.is_empty() {
+            spawn_pushes(state, targets);
+        }
         Ok::<_, rusqlite::Error>(resp)
     })
     .await;
@@ -261,6 +281,30 @@ async fn sync(
             Err(StatusCode::INTERNAL_SERVER_ERROR)
         }
     }
+}
+
+/// Sends "sync now" to `targets` in the background, so the sync reply
+/// isn't held up, and forgets devices that unregistered.
+fn spawn_pushes(state: Arc<Shared>, targets: Vec<String>) {
+    std::thread::spawn(move || {
+        let agent = push::agent();
+        for endpoint in targets {
+            match push::send(&agent, &endpoint) {
+                push::Outcome::Sent => {}
+                push::Outcome::Gone => {
+                    eprintln!("push: {endpoint} unregistered; forgetting it");
+                    let conn =
+                        state.conn.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Err(e) = push::forget(&conn, &endpoint) {
+                        eprintln!("push: {e}");
+                    }
+                }
+                push::Outcome::Failed(e) => {
+                    eprintln!("push: {endpoint}: {e}")
+                }
+            }
+        }
+    });
 }
 
 /// Runs the server until SIGINT/SIGTERM.
@@ -349,7 +393,15 @@ mod tests {
         cursor: i64,
         c: Vec<Change>,
     ) -> SyncResponse {
-        apply(conn, &SyncRequest { cursor, changes: c }).unwrap()
+        apply(
+            conn,
+            &SyncRequest {
+                cursor,
+                changes: c,
+                push: None,
+            },
+        )
+        .unwrap()
     }
 
     #[test]

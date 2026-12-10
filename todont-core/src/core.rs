@@ -237,6 +237,22 @@ impl App {
         Ok(pulled)
     }
 
+    /// This device's UnifiedPush endpoint, sent with every sync; see
+    /// [`SyncRequest::push`](crate::proto::SyncRequest::push).
+    pub fn push_endpoint(&self) -> Result<Option<String>> {
+        Ok(db::get_meta(&self.conn, "push_endpoint")?
+            .filter(|e| !e.is_empty()))
+    }
+
+    /// Sets or clears (`None`) this device's UnifiedPush endpoint.
+    pub fn set_push_endpoint(&mut self, endpoint: Option<&str>) -> Result<()> {
+        Ok(db::set_meta(
+            &self.conn,
+            "push_endpoint",
+            endpoint.unwrap_or(""),
+        )?)
+    }
+
     /// Forgets all sync progress so the next sync pushes every task and
     /// pulls everything, e.g. after the server's database was replaced.
     pub fn reset_sync(&mut self) -> Result<()> {

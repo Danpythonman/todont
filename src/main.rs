@@ -6,6 +6,7 @@ mod config;
 mod form;
 mod init;
 mod notify;
+mod push;
 mod server;
 mod service;
 mod show;

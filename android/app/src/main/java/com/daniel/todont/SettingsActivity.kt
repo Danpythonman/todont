@@ -56,6 +56,15 @@ class SettingsActivity : Activity() {
             }
         }
         setUpNotifications()
+        findViewById<Button>(R.id.push).setOnClickListener {
+            if (Push.distributor(this) != null) {
+                Push.unlink(this)
+                Sync.inBackground(this)
+            } else if (!Push.link(this)) {
+                Toast.makeText(this, "Install the ntfy app (or another UnifiedPush distributor) first.", Toast.LENGTH_LONG).show()
+            }
+            showPushStatus()
+        }
 
         findViewById<Button>(R.id.save_defaults).setOnClickListener {
             val l = lead.text.toString().toIntOrNull()
@@ -73,6 +82,41 @@ class SettingsActivity : Activity() {
     override fun onResume() {
         super.onResume()
         showNotificationStatus()
+        showPushStatus()
+    }
+
+    @Deprecated("Platform Activity API; fine without AndroidX")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == Push.LINK_REQUEST && !Push.onLinkResult(this, resultCode, data)) {
+            Toast.makeText(this, "Instant sync wasn't set up.", Toast.LENGTH_SHORT).show()
+        }
+        showPushStatus()
+    }
+
+    // The endpoint arrives by broadcast, maybe after onResume.
+    private val pushChanged = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        runOnUiThread { showPushStatus() }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Push.prefs(this).registerOnSharedPreferenceChangeListener(pushChanged)
+    }
+
+    override fun onStop() {
+        Push.prefs(this).unregisterOnSharedPreferenceChangeListener(pushChanged)
+        super.onStop()
+    }
+
+    private fun showPushStatus() {
+        val pkg = Push.distributor(this)
+        findViewById<TextView>(R.id.push_status).text = when {
+            pkg == null -> "Off. Changes from other devices arrive at the next sync (every 30 minutes, or when you open the app). With the ntfy app installed, they can arrive in seconds."
+            Push.endpoint(this) == null -> "Waiting for $pkg…"
+            else -> "On, through $pkg."
+        }
+        findViewById<Button>(R.id.push).text = if (pkg == null) "Set up" else "Turn off"
     }
 
     private fun setUpNotifications() {

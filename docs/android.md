@@ -357,3 +357,63 @@ the platform `Notification.Builder` so there's still no AndroidX.
 - changing the color and icon re-painted it.
 
 The release APK is now 920 KB.
+
+### Phase 5: background sync
+
+**Instant sync through UnifiedPush** (Settings → Instant sync → Set up).
+
+- **Connector written by hand** (`Push.kt`, ~150 lines) against spec
+  AND_3.1.0. The official connector library pulls in AndroidX, and the
+  app has none.
+  - Linking uses the distributor's `unifiedpush://link` screen; the
+    result's `pi` names the distributor. If a distributor has no link
+    screen and is the only one installed, the app uses it directly.
+  - The app proves its identity both ways the spec allows: it shares its
+    identity with the broadcast on Android 14+, and sends a `pi` extra on
+    older versions.
+  - It ignores broadcasts with an unknown token, and acknowledges
+    messages that carry an `id`.
+  - On UNREGISTERED or REGISTRATION_FAILED it forgets the token, and a
+    new one is made next time, as the spec requires.
+  - It exposes the `RAISE_TO_FOREGROUND` service, which only needs to
+    bind. The distributor binds it before delivering, so the app may
+    start and sync from the background.
+  - After an app update it registers again.
+- **Push messages aren't Web Push encrypted,** though the spec says they
+  must be. They carry only the word `sync`, and the app never reads them;
+  any message just means "sync now". Encryption would protect nothing,
+  and would need key handling on both ends. ntfy accepts plain POSTs to
+  `?up=1` endpoints and delivers them.
+- **The distributor's server is whatever the ntfy app uses,** ntfy.sh by
+  default. The endpoint is a random topic, and what crosses it is
+  `sync`. The user can point the ntfy app at their own server.
+- **Turning it off** unregisters and clears the endpoint on the phone.
+  The sync server keeps the old endpoint until it goes unseen for 30
+  days (ntfy answers 200 for a topic nobody listens to), so it may keep
+  POSTing `sync` there until then. This is harmless, and it keeps the
+  protocol unchanged.
+- **Settings shows whether it's on.** It listens for the endpoint, which
+  arrives by broadcast, possibly after the screen has resumed.
+
+**Fallback: a periodic job.** A `JobScheduler` job syncs every 30 minutes
+while there's a network. It persists across reboots and needs
+`ACCESS_NETWORK_STATE`, a normal permission; without it, scheduling
+crashed the app on launch, which the emulator caught. The job does
+nothing when no server is set.
+
+**Tested on the emulator** with ntfy 1.25.2 from F-Droid (signature
+checked) and ntfy.sh:
+
+- Linking showed ntfy's link screen, and ntfy registered the app
+  ("Package name retrieved with shared identity") and returned an
+  endpoint.
+- A task added in `td` was pushed and delivered about 0.1 s later; the
+  phone synced it.
+- With the app's process killed, completing a task in `td` started the
+  app through the push, and it synced.
+- A forced run of the job synced.
+- Turning instant sync off reached ntfy (UNREGISTER, then UNREGISTERED),
+  and the phone cleared its token and endpoint.
+
+The release APK is 928 KB. It's arm64 only, so the emulator ran debug
+builds; the release build is for the phone.

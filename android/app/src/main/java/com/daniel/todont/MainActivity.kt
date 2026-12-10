@@ -30,6 +30,7 @@ class MainActivity : Activity() {
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
+        SyncJob.schedule(this)
         status = findViewById(R.id.status)
         showDone = findViewById(R.id.show_done)
         adapter = TaskAdapter()

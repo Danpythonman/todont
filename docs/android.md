@@ -133,3 +133,36 @@ Decisions made while building, beyond the requirements above.
   rule with a test.
 - **Defaults.** `Defaults::default()` matches the server's `[ntfy]`
   defaults: remind at the due time, nag every 120 minutes.
+
+**Local notification history and server defaults**
+
+- **Migration 3.** The client database gets its own `notified` table,
+  mirroring the server's. It isn't synced, so each device keeps its own
+  history.
+  - `td` never writes to it. Only the app does.
+  - Tested by upgrading a copy of a real version-2 database.
+- **App API.**
+  - `notifications_due(now)`: what to show now.
+  - `record_notified(task, now)`: call after showing one.
+  - `next_notification_at()`: when to set the single alarm.
+  - `notifications_showing()`: what should be on screen.
+- **No "showing" state is stored.** A notification should be showing
+  exactly when its task is open and was notified about for its *current*
+  due time. After a sync, the app compares that list with what Android is
+  showing and cancels the rest. That covers tasks completed, deleted or
+  rescheduled on another device.
+- **Defaults travel with sync.** `SyncResponse` gained an optional
+  `defaults` field (`lead_minutes`/`nag_minutes`), filled from the
+  server's `[ntfy]` section.
+  - No protocol bump: older clients ignore the field. A real todont 0.1.0
+    client was checked against the new server.
+  - The client stores the values in `meta`.
+  - Without a server, the app sets its own defaults (`App::set_defaults`).
+    A server that sends defaults wins at the next sync, so the phone and
+    the server agree on what "default" means.
+  - A server without `[ntfy]` sends none, and the phone keeps the last
+    values it had.
+- **Avoiding duplicate reminders.** Keep `[ntfy]` on the server, since it
+  carries the defaults, and unsubscribe the ntfy *app* from the reminder
+  topic. The ntfy app stays installed as the UnifiedPush distributor for
+  the "sync now" push.

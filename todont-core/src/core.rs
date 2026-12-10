@@ -14,6 +14,7 @@ use crate::db;
 
 pub use crate::db::Task;
 use crate::proto::{Change, SyncResponse};
+use crate::schedule::{Defaults, Kind};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
@@ -228,6 +229,9 @@ impl App {
             pulled += db::apply_remote(&tx, c)? as usize;
         }
         db::set_meta(&tx, "server_id", &resp.server_id)?;
+        if let Some(d) = resp.defaults {
+            set_defaults(&tx, d)?;
+        }
         db::set_meta(&tx, "cursor", &resp.cursor.to_string())?;
         tx.commit()?;
         Ok(pulled)
@@ -238,6 +242,87 @@ impl App {
     pub fn reset_sync(&mut self) -> Result<()> {
         Ok(db::mark_all_dirty(&self.conn)?)
     }
+}
+
+/// A notification that's due, for frontends that show their own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Due {
+    pub task: Task,
+    pub kind: Kind,
+}
+
+/// Local notifications, for frontends that show their own (the Android
+/// app). The rules are in [`crate::schedule`]; this keeps the history.
+impl App {
+    /// Defaults for tasks set to "default": the sync server's, as of the
+    /// last sync, else whatever [`App::set_defaults`] stored, else
+    /// [`Defaults::default`].
+    pub fn defaults(&self) -> Result<Defaults> {
+        let get = |key| -> Result<Option<u32>> {
+            Ok(db::get_meta(&self.conn, key)?.and_then(|v| v.parse().ok()))
+        };
+        let fallback = Defaults::default();
+        Ok(Defaults {
+            lead_minutes: get("lead_minutes")?
+                .unwrap_or(fallback.lead_minutes),
+            nag_minutes: get("nag_minutes")?.unwrap_or(fallback.nag_minutes),
+        })
+    }
+
+    /// Stores defaults chosen on this device. A sync server that sends its
+    /// own replaces them at the next sync.
+    pub fn set_defaults(&mut self, d: Defaults) -> Result<()> {
+        set_defaults(&self.conn, d)
+    }
+
+    /// Notifications due at `now` (unix seconds). Call
+    /// [`App::record_notified`] for each one shown.
+    pub fn notifications_due(&self, now: i64) -> Result<Vec<Due>> {
+        let defaults = self.defaults()?;
+        Ok(db::get_alerts(&self.conn)?
+            .into_iter()
+            .filter_map(|(task, alerts)| {
+                let kind = alerts.due_now(now, defaults)?;
+                Some(Due { task, kind })
+            })
+            .collect())
+    }
+
+    /// When the next notification falls due (unix seconds), for setting an
+    /// alarm. It may already have passed, e.g. if one wasn't recorded.
+    pub fn next_notification_at(&self) -> Result<Option<i64>> {
+        let defaults = self.defaults()?;
+        Ok(db::get_alerts(&self.conn)?
+            .iter()
+            .filter_map(|(_, alerts)| alerts.next(defaults))
+            .map(|(at, _)| at)
+            .min())
+    }
+
+    /// Records that `task`'s notification was shown at `now`.
+    pub fn record_notified(&mut self, task: &Task, now: i64) -> Result<()> {
+        if let Some(due) = task.due {
+            db::record_notified(&self.conn, &task.uuid, due, now)?;
+        }
+        Ok(())
+    }
+
+    /// Tasks whose notification should be showing: open, and notified
+    /// about for their current due time. Anything else showing is stale
+    /// (done, deleted or rescheduled, maybe on another device).
+    pub fn notifications_showing(&self) -> Result<Vec<Task>> {
+        Ok(db::get_alerts(&self.conn)?
+            .into_iter()
+            .filter(|(_, a)| a.sent.is_some_and(|s| s.due == a.due))
+            .map(|(task, _)| task)
+            .collect())
+    }
+}
+
+fn set_defaults(conn: &rusqlite::Connection, d: Defaults) -> Result<()> {
+    db::set_meta(conn, "lead_minutes", &d.lead_minutes.to_string())?;
+    db::set_meta(conn, "nag_minutes", &d.nag_minutes.to_string())?;
+    Ok(())
 }
 
 fn clean_title(title: &str) -> Result<&str> {
@@ -351,5 +436,73 @@ mod tests {
         assert_eq!(t.title, "y");
         assert_eq!(t.due, None);
         assert!(t.updated > before);
+    }
+
+    #[test]
+    fn local_notifications_lifecycle() {
+        use crate::schedule::Kind;
+        const T0: i64 = 1_790_000_000;
+        const HOUR: i64 = 3_600;
+        let mut app = app();
+        // Defaults until told otherwise: at the due time, nag every 2h.
+        let t = app.add("call", Some(ts(T0))).unwrap();
+        app.add("undated", None).unwrap();
+        assert_eq!(app.next_notification_at().unwrap(), Some(T0));
+        assert!(app.notifications_due(T0 - 1).unwrap().is_empty());
+
+        let due = app.notifications_due(T0).unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!((due[0].task.id, due[0].kind), (t.id, Kind::Reminder));
+        app.record_notified(&due[0].task, T0).unwrap();
+        assert_eq!(
+            app.notifications_showing().unwrap(),
+            std::slice::from_ref(&t)
+        );
+        assert_eq!(app.next_notification_at().unwrap(), Some(T0 + 2 * HOUR));
+        let due = app.notifications_due(T0 + 2 * HOUR).unwrap();
+        assert_eq!(due[0].kind, Kind::Nag);
+
+        // Rescheduled: the old notification is stale, a new one is planned.
+        let edit = Edit {
+            due: Some(Some(ts(T0 + 10 * HOUR))),
+            ..Default::default()
+        };
+        app.edit(t.id, edit).unwrap();
+        assert!(app.notifications_showing().unwrap().is_empty());
+        assert_eq!(app.next_notification_at().unwrap(), Some(T0 + 10 * HOUR));
+
+        // Done: nothing showing, nothing planned.
+        app.set_done(t.id, true).unwrap();
+        assert!(app.notifications_showing().unwrap().is_empty());
+        assert_eq!(app.next_notification_at().unwrap(), None);
+    }
+
+    #[test]
+    fn defaults_local_then_from_server() {
+        use crate::schedule::Defaults;
+        let mut app = app();
+        let mine = Defaults {
+            lead_minutes: 5,
+            nag_minutes: 0,
+        };
+        app.set_defaults(mine).unwrap();
+        assert_eq!(app.defaults().unwrap(), mine);
+
+        let server = Defaults {
+            lead_minutes: 15,
+            nag_minutes: 60,
+        };
+        let mut resp = SyncResponse {
+            server_id: "s".into(),
+            cursor: 0,
+            changes: vec![],
+            defaults: Some(server),
+        };
+        app.apply_sync(&[], &resp).unwrap();
+        assert_eq!(app.defaults().unwrap(), server);
+        // A server that sends none leaves them alone.
+        resp.defaults = None;
+        app.apply_sync(&[], &resp).unwrap();
+        assert_eq!(app.defaults().unwrap(), server);
     }
 }

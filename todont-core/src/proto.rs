@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::schedule::Defaults;
+
 /// The sync protocol this build speaks. Bump it only when an older client
 /// or server could no longer sync correctly with this one; adding a field
 /// with `#[serde(default)]` doesn't need a bump.
@@ -84,6 +86,11 @@ pub struct SyncResponse {
     pub server_id: String,
     pub cursor: i64,
     pub changes: Vec<Change>,
+    /// The server's reminder defaults, for clients that schedule their own
+    /// notifications. Absent from older servers, and from servers without
+    /// an `[ntfy]` section.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defaults: Option<Defaults>,
 }
 
 impl Change {

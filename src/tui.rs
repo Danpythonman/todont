@@ -887,6 +887,7 @@ mod tests {
             server_id: "s".into(),
             cursor: 1,
             changes: Vec::new(),
+            defaults: None,
         };
         app.apply_sync(&pushed, &resp).unwrap();
     }

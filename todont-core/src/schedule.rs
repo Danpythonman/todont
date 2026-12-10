@@ -13,7 +13,9 @@
 use crate::alerts::{Nag, Remind};
 
 /// The defaults for tasks whose remind/nag is "default".
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 pub struct Defaults {
     /// Minutes before the due time to remind; 0 is "at the due time".
     pub lead_minutes: u32,

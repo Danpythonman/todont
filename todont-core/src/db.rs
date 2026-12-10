@@ -5,6 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::alerts::{Nag, Remind};
 use crate::proto::Change;
+use crate::schedule::{Alerts, Sent};
 
 /// A task as stored locally. `id` is a per-device handle for the CLI/TUI;
 /// `uuid` identifies the task across devices.
@@ -32,6 +33,7 @@ pub struct Task {
 const MIGRATIONS: &[&str] = &[
     include_str!("sql/schema.sql"),
     include_str!("sql/migrate_2.sql"),
+    include_str!("sql/migrate_3.sql"),
 ];
 
 const GET_TASK_BY_ID: &str = include_str!("sql/get_task_by_id.sql");
@@ -133,6 +135,42 @@ pub fn delete_task(
     now_ms: i64,
 ) -> rusqlite::Result<bool> {
     Ok(conn.execute(DELETE_TASK, params![id, now_ms])? > 0)
+}
+
+// ---- local notifications -----------------------------------------------
+
+const GET_ALERTS: &str = include_str!("sql/get_alerts.sql");
+const RECORD_NOTIFIED: &str = include_str!("sql/record_notified.sql");
+
+/// Open tasks with a due date, each with its alert state.
+pub fn get_alerts(conn: &Connection) -> rusqlite::Result<Vec<(Task, Alerts)>> {
+    let mut stmt = conn.prepare_cached(GET_ALERTS)?;
+    let rows = stmt.query_map([], |r| {
+        let task = task_from_row(r)?;
+        let sent = match (r.get(10)?, r.get(11)?) {
+            (Some(due), Some(at)) => Some(Sent { due, at }),
+            _ => None,
+        };
+        let alerts = Alerts {
+            due: task.due.unwrap_or_default(),
+            remind: task.remind,
+            nag: task.nag,
+            sent,
+        };
+        Ok((task, alerts))
+    })?;
+    rows.collect()
+}
+
+pub fn record_notified(
+    conn: &Connection,
+    uuid: &str,
+    due: i64,
+    now: i64,
+) -> rusqlite::Result<()> {
+    conn.prepare_cached(RECORD_NOTIFIED)?
+        .execute(params![uuid, due, now])?;
+    Ok(())
 }
 
 // ---- sync ----------------------------------------------------------------

@@ -208,6 +208,7 @@ mod tests {
             server_id: server_id.into(),
             cursor: 7,
             changes: vec![],
+            defaults: None,
         }
     }
 

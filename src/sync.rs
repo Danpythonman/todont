@@ -155,10 +155,16 @@ mod tests {
 
     use super::*;
     use crate::core::Edit;
+    use todont_core::schedule::Defaults;
+
     use crate::proto::SyncRequest;
     use crate::server;
 
     const TOKEN: &str = "test-token";
+    const DEFAULTS: Defaults = Defaults {
+        lead_minutes: 10,
+        nag_minutes: 45,
+    };
 
     /// Starts a server on a random port with an in-memory database.
     fn start_server() -> SocketAddr {
@@ -171,7 +177,7 @@ mod tests {
         router: fn(std::sync::Arc<server::Shared>) -> axum::Router,
     ) -> SocketAddr {
         let conn = server::open_db_in_memory().unwrap();
-        let state = server::Shared::new(conn, TOKEN.into());
+        let state = server::Shared::new(conn, TOKEN.into(), Some(DEFAULTS));
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let rt = tokio::runtime::Runtime::new().unwrap();
@@ -245,6 +251,15 @@ mod tests {
         // Nothing left to push anywhere.
         assert!(laptop.pending_changes().unwrap().is_empty());
         assert!(desktop.pending_changes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn server_defaults_reach_clients() {
+        let cfg = cfg(start_server());
+        let mut app = App::open_in_memory().unwrap();
+        assert_eq!(app.defaults().unwrap(), Defaults::default());
+        sync(&mut app, &cfg).unwrap();
+        assert_eq!(app.defaults().unwrap(), DEFAULTS);
     }
 
     #[test]

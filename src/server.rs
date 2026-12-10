@@ -15,6 +15,8 @@ use rusqlite::{Connection, params};
 
 use crate::config::Config;
 use crate::notify;
+use todont_core::schedule::Defaults;
+
 use crate::proto::{self, Change, SyncRequest, SyncResponse};
 
 const MIGRATIONS: &[&str] = &[
@@ -116,19 +118,27 @@ pub fn apply(
         server_id,
         cursor: seq,
         changes,
+        defaults: None,
     })
 }
 
 pub struct Shared {
     conn: Mutex<Connection>,
     token: String,
+    /// Sent with every sync, for clients that notify on their own.
+    defaults: Option<Defaults>,
 }
 
 impl Shared {
-    pub fn new(conn: Connection, token: String) -> Arc<Self> {
+    pub fn new(
+        conn: Connection,
+        token: String,
+        defaults: Option<Defaults>,
+    ) -> Arc<Self> {
         Arc::new(Shared {
             conn: Mutex::new(conn),
             token,
+            defaults,
         })
     }
 }
@@ -226,7 +236,9 @@ async fn sync(
     let pushed = req.changes.len();
     let result = tokio::task::spawn_blocking(move || {
         let mut conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
-        apply(&mut conn, &req)
+        let mut resp = apply(&mut conn, &req)?;
+        resp.defaults = state.defaults;
+        Ok::<_, rusqlite::Error>(resp)
     })
     .await;
     match result {
@@ -255,7 +267,11 @@ async fn sync(
 pub fn run(config: &Config) -> Result<(), ServerError> {
     let sc = config.server()?;
     let conn = open_db(&sc.db)?;
-    let state = Shared::new(conn, sc.token.clone());
+    let defaults = config.ntfy.as_ref().map(|n| Defaults {
+        lead_minutes: n.lead_minutes,
+        nag_minutes: n.nag_minutes,
+    });
+    let state = Shared::new(conn, sc.token.clone(), defaults);
 
     match &config.ntfy {
         Some(ntfy) => {

@@ -89,3 +89,30 @@ Decisions made while building, beyond the requirements above.
 - **Main module imports.** `main.rs` brings the moved modules back in with
   `use todont_core::{alerts, core, due, proto}`, so every existing
   `crate::core::…` path in the binary keeps working unchanged.
+
+### Phase 1: core additions
+
+**Sync without HTTP** (`todont-core/src/sync.rs`)
+
+- **Three steps.** `start` builds the request: a JSON body plus the
+  protocol and version headers. The frontend POSTs it. `finish` reads the
+  status, headers and body, then applies the result.
+  - There's no transport callback. Calling from Rust back into Kotlin
+    over JNI is clumsy, and Kotlin can simply call `start`, make the
+    request, then call `finish`.
+- **Retries stay with the frontend.** When the server turns out to be a
+  different one, `finish` resets sync progress and returns `Step::Again`;
+  the frontend calls `start` again.
+  - This can't loop: the reset deletes the stored server id, so the retry
+    is accepted.
+- **Error wording stays in the frontends.** The core returns facts only:
+  `SyncError`, plus `Stats::version_skew()` for version differences. Each
+  frontend words them itself.
+  - `td` keeps its exact messages ("update this device: cargo install
+    todont").
+  - The app will say "update the app" instead.
+  - In `td`, `version_note()` moved to a small `VersionNote` trait, so the
+    call sites didn't change.
+- **New error variant `BadReply`.** It covers a reply that isn't valid
+  JSON. Before, ureq reported this as an HTTP error.
+- **New dependency.** `serde_json` is now a dependency of the core.

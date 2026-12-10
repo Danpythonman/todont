@@ -195,7 +195,7 @@ impl App {
     }
 }
 
-/// Sync bookkeeping. The HTTP side lives in `sync.rs`; these only touch the
+/// Sync bookkeeping, used by [`crate::sync`]; these only touch the
 /// database.
 impl App {
     /// The server id and cursor from the last successful sync.

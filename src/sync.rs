@@ -1,14 +1,18 @@
 //! Sync client: pushes local changes to the server and pulls everyone
 //! else's. Blocking, with a short timeout so an offline laptop never hangs.
+//!
+//! The protocol itself lives in `todont_core::sync`; this module is the
+//! HTTP transport (ureq) and the CLI's wording of the results.
 
 use std::time::Duration;
 
+use todont_core::sync::{self as core_sync, Reply, Step, VersionSkew};
+
 use crate::config::SyncConfig;
 use crate::core::{App, CoreError};
-use crate::proto::{
-    self, Incompatible, PROTOCOL, PROTOCOL_HEADER, SyncRequest, SyncResponse,
-    VERSION, VERSION_HEADER,
-};
+use crate::proto::{PROTOCOL, PROTOCOL_HEADER, VERSION, VERSION_HEADER};
+
+pub use todont_core::sync::Stats;
 
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -26,8 +30,31 @@ pub enum SyncError {
     Status(u16),
     #[error("can't reach sync server: {0}")]
     Http(#[from] ureq::Error),
+    #[error("sync server sent an unreadable reply: {0}")]
+    BadReply(serde_json::Error),
     #[error(transparent)]
     Core(#[from] CoreError),
+}
+
+impl From<core_sync::SyncError> for SyncError {
+    fn from(e: core_sync::SyncError) -> Self {
+        use core_sync::SyncError as E;
+        match e {
+            E::Unauthorized => SyncError::Unauthorized,
+            E::Incompatible {
+                server_version,
+                server_protocol,
+                ours,
+            } => SyncError::Incompatible {
+                server_version,
+                server_protocol,
+                ours,
+            },
+            E::Status(code) => SyncError::Status(code),
+            E::BadReply(e) => SyncError::BadReply(e),
+            E::Core(e) => SyncError::Core(e),
+        }
+    }
 }
 
 /// Says which side needs updating.
@@ -47,32 +74,25 @@ fn incompatible(
     )
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Stats {
-    pub pushed: usize,
-    pub pulled: usize,
-    /// The server's todont version; `None` for 0.1.0, which didn't say.
-    pub server_version: Option<String>,
-}
-
-impl Stats {
+/// The CLI's wording of [`Stats::version_skew`].
+pub trait VersionNote {
     /// A note for the user when this device and the server run different
     /// (but compatible) versions.
-    pub fn version_note(&self) -> Option<String> {
-        let server = self.server_version.as_deref().unwrap_or("0.1.0");
-        if proto::is_newer(server, VERSION) {
-            Some(format!(
+    fn version_note(&self) -> Option<String>;
+}
+
+impl VersionNote for Stats {
+    fn version_note(&self) -> Option<String> {
+        Some(match self.version_skew()? {
+            VersionSkew::ServerNewer { server } => format!(
                 "the server runs todont {server}, this td is {VERSION}; \
                  update with: cargo install todont"
-            ))
-        } else if proto::is_newer(VERSION, server) {
-            Some(format!(
+            ),
+            VersionSkew::ServerOlder { server } => format!(
                 "this td is {VERSION} but the server runs todont {server}; \
                  update the server too"
-            ))
-        } else {
-            None
-        }
+            ),
+        })
     }
 }
 
@@ -95,64 +115,38 @@ fn sync_as(
         .into();
     let url = format!("{}/sync", cfg.server.trim_end_matches('/'));
 
-    let (known_server, cursor) = app.sync_state()?;
-    let changes = app.pending_changes()?;
-    let mut resp = agent
-        .post(&url)
-        .header("Authorization", &format!("Bearer {}", cfg.token))
-        .header(PROTOCOL_HEADER, &protocol.to_string())
-        .header(VERSION_HEADER, VERSION)
-        .send_json(SyncRequest {
-            cursor,
-            changes: changes.clone(),
-        })?;
-    let header = |name| {
-        resp.headers()
-            .get(name)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned)
-    };
-    let server_protocol =
-        proto::parse_protocol(header(PROTOCOL_HEADER).as_deref());
-    let server_version = header(VERSION_HEADER);
-
-    match resp.status().as_u16() {
-        200..=299 => {}
-        401 => return Err(SyncError::Unauthorized),
-        426 => {
-            let body: Incompatible = resp.body_mut().read_json()?;
-            return Err(SyncError::Incompatible {
-                server_version: body.server_version,
-                server_protocol: body.server_protocol,
-                ours: protocol,
-            });
+    loop {
+        let req = core_sync::start_as(app, protocol)?;
+        let mut post = agent
+            .post(&url)
+            .header("Authorization", &format!("Bearer {}", cfg.token))
+            .header("Content-Type", "application/json");
+        for (name, value) in req.headers() {
+            post = post.header(name, &value);
         }
-        code => return Err(SyncError::Status(code)),
+        let mut resp = post.send(req.body.as_bytes())?;
+        let header = |name| {
+            resp.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+        };
+        let protocol_header = header(PROTOCOL_HEADER);
+        let version_header = header(VERSION_HEADER);
+        let status = resp.status().as_u16();
+        let body = resp.body_mut().read_to_vec()?;
+        let reply = Reply {
+            status,
+            protocol: protocol_header.as_deref(),
+            version: version_header.as_deref(),
+            body: &body,
+        };
+        match core_sync::finish(app, req, reply)? {
+            Step::Done(stats) => return Ok(stats),
+            // A different server: progress was reset, so push everything.
+            Step::Again => continue,
+        }
     }
-    // A 0.1.0 server doesn't check versions, so check its reply here. (It
-    // has already applied our changes by now; later servers refuse first.)
-    if server_protocol != protocol {
-        return Err(SyncError::Incompatible {
-            server_version: server_version.unwrap_or_else(|| "0.1.0".into()),
-            server_protocol,
-            ours: protocol,
-        });
-    }
-    let body: SyncResponse = resp.body_mut().read_json()?;
-
-    if known_server.is_some_and(|id| id != body.server_id) {
-        // A different server database (restored, wiped, or moved): our
-        // cursor means nothing there, so start over and push everything.
-        // After the reset there's no known id, so this recurses once.
-        app.reset_sync()?;
-        return sync_as(app, cfg, protocol);
-    }
-    let pulled = app.apply_sync(&changes, &body)?;
-    Ok(Stats {
-        pushed: changes.len(),
-        pulled,
-        server_version,
-    })
 }
 
 #[cfg(test)]
@@ -161,6 +155,7 @@ mod tests {
 
     use super::*;
     use crate::core::Edit;
+    use crate::proto::SyncRequest;
     use crate::server;
 
     const TOKEN: &str = "test-token";

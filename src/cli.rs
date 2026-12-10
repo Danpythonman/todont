@@ -9,6 +9,7 @@ use jiff::{Timestamp, Zoned};
 use crate::alerts::{Nag, Remind};
 use crate::config::Config;
 use crate::core::{App, CoreError, Edit, NewTask, Task};
+use crate::sync::VersionNote;
 use crate::{due, sync};
 
 #[derive(Parser, Debug)]

@@ -11,6 +11,7 @@ keywords = ["todo", "sync"]
 
 [dependencies]
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 rusqlite = { workspace = true }
 jiff = { workspace = true }

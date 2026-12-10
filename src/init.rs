@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{Config, NtfyConfig, SyncConfig};
 use crate::core::App;
+use crate::sync::VersionNote;
 use crate::{notify, sync};
 
 #[derive(Debug, Clone, Default)]

@@ -32,7 +32,7 @@ use crate::config::SyncConfig;
 use crate::core::{App, Edit, NewTask, Task};
 use crate::due;
 use crate::form::{self, Form, FormAction, Submission};
-use crate::sync::{self, Stats};
+use crate::sync::{self, Stats, VersionNote};
 
 /// Leaves raw mode and the alternate screen, returning the terminal to its
 /// normal state. Best-effort: called both on graceful shutdown and from the

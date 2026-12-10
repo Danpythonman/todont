@@ -88,7 +88,7 @@ impl App {
         Self::from_conn(db::open(path)?)
     }
 
-    #[cfg(test)]
+    /// A throwaway database, for tests (here and in dependent crates).
     pub fn open_in_memory() -> Result<Self> {
         Self::from_conn(Connection::open_in_memory()?)
     }
@@ -126,7 +126,7 @@ impl App {
 
     // ---- commands --------------------------------------------------------
 
-    #[cfg(test)]
+    /// [`App::create`] with default alerts; a shorthand for tests.
     pub fn add(
         &mut self,
         title: &str,

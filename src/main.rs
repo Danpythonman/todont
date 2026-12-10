@@ -1,13 +1,11 @@
-mod alerts;
+// Shared with the Android app; see todont-core.
+use todont_core::{alerts, core, due, proto};
+
 mod cli;
 mod config;
-mod core;
-mod db;
-mod due;
 mod form;
 mod init;
 mod notify;
-mod proto;
 mod server;
 mod service;
 mod show;

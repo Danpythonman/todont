@@ -1,0 +1,17 @@
+[package]
+name = "todont-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Task store, due-date parsing and sync protocol shared by the todont CLI and its Android app"
+keywords = ["todo", "sync"]
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+rusqlite = { workspace = true }
+jiff = { workspace = true }
+uuid = { workspace = true }

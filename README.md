@@ -284,15 +284,21 @@ came due, the first message says "Overdue by …" instead of "Due now".
 
 ## Layout
 
+The repo is a Cargo workspace with two crates:
+- **`todont-core`:** the parts every frontend shares. The Android app
+  (see [docs/android.md](docs/android.md)) uses it too, so it has no
+  terminal, HTTP or config-file code.
+- **`todont`:** the `td` binary (CLI, TUI, server), built on top of it.
+
 | File | Role |
 |---|---|
-| `src/core.rs` | domain logic (`App`); never prints or formats |
-| `src/db.rs`, `src/sql/*.sql` | local SQLite queries and migrations |
-| `src/due.rs` | due-date parsing and display |
-| `src/cli.rs`, `src/tui.rs` | the two frontends |
+| `todont-core/src/core.rs` | domain logic (`App`); never prints or formats |
+| `todont-core/src/db.rs`, `todont-core/src/sql/*.sql` | local SQLite queries and migrations |
+| `todont-core/src/due.rs` | due-date parsing and display |
+| `todont-core/src/alerts.rs` | per-task remind/nag settings |
+| `todont-core/src/proto.rs` | `/sync` wire format |
+| `src/cli.rs`, `src/tui.rs` | the two terminal frontends |
 | `src/form.rs` | the TUI's add/edit form |
-| `src/alerts.rs` | per-task remind/nag settings |
-| `src/proto.rs` | `/sync` wire format |
 | `src/sync.rs` | sync client |
 | `src/server.rs`, `src/sql/server/` | sync server |
 | `src/service.rs` | `td service`: systemd user and system units |
@@ -301,7 +307,7 @@ came due, the first message says "Overdue by …" instead of "Due now".
 | `src/notify.rs` | ntfy notifier |
 | `src/config.rs` | `config.toml` |
 
-`cargo test` covers:
+`cargo test --workspace` covers:
 - core and due-date parsing;
 - the TUI's update logic and rendering;
 - notifier scheduling;

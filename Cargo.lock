@@ -1517,9 +1517,21 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 1.0.69",
+ "todont-core",
  "tokio",
  "toml",
  "ureq",
+ "uuid",
+]
+
+[[package]]
+name = "todont-core"
+version = "0.2.1"
+dependencies = [
+ "jiff",
+ "rusqlite",
+ "serde",
+ "thiserror 1.0.69",
  "uuid",
 ]
 

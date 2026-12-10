@@ -1,0 +1,12 @@
+//! The parts of todont that every frontend shares: the local task store,
+//! due-date parsing, per-task alert settings and the sync wire format.
+//!
+//! Used by the `td` binary (CLI, TUI and server) and by the Android app's
+//! JNI library, so nothing here may depend on a terminal, HTTP or the
+//! config file.
+
+pub mod alerts;
+pub mod core;
+pub mod db;
+pub mod due;
+pub mod proto;

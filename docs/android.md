@@ -116,3 +116,20 @@ Decisions made while building, beyond the requirements above.
 - **New error variant `BadReply`.** It covers a reply that isn't valid
   JSON. Before, ureq reported this as an HTTP error.
 - **New dependency.** `serde_json` is now a dependency of the core.
+
+**Shared reminder/nag rules** (`todont-core/src/schedule.rs`)
+
+- **One source of truth.** `Alerts::next(defaults)` returns when the next
+  notification is due, and whether it's a reminder or a nag.
+  `Alerts::due_now` is defined in terms of `next`, so the phone's alarm
+  time and the decision to notify can never disagree.
+- **Server unchanged.** The server's notifier keeps its SQL prefilter
+  (`due_tasks.sql`) and now calls `due_now` for the decision. Its
+  existing tests pass unchanged, and a live `td serve` run against a fake
+  local ntfy endpoint sent the expected reminder.
+- **Nags never come early.** When a reminder fires well before the due
+  time (e.g. 1 day early with 30-minute nags), the first nag comes at the
+  due time. That's how the server already behaved; it's now an explicit
+  rule with a test.
+- **Defaults.** `Defaults::default()` matches the server's `[ntfy]`
+  defaults: remind at the due time, nag every 120 minutes.

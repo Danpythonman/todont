@@ -11,4 +11,5 @@ pub mod core;
 pub mod db;
 pub mod due;
 pub mod proto;
+pub mod schedule;
 pub mod sync;

@@ -11,6 +11,8 @@ use jiff::{Timestamp, Zoned, tz::TimeZone};
 use rusqlite::{Connection, params};
 use serde::Serialize;
 
+use todont_core::schedule::{Alerts, Defaults, Sent};
+
 use crate::alerts::{Nag, Remind};
 use crate::config::NtfyConfig;
 use crate::due;
@@ -24,13 +26,7 @@ const TICK: Duration = Duration::from_secs(30);
 /// "overdue" instead of "due now" (e.g. after the server was down).
 const LATE_GRACE_SECS: i64 = 5 * 60;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Kind {
-    /// First notification for this due time.
-    Reminder,
-    /// Still not done, and `nag_minutes` passed since the last one.
-    Nag,
-}
+pub use todont_core::schedule::Kind;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notification {
@@ -40,50 +36,45 @@ pub struct Notification {
     pub kind: Kind,
 }
 
-/// What should be sent at `now` (unix seconds).
+/// What should be sent at `now` (unix seconds). The query narrows it to
+/// tasks whose reminder time has come; `schedule` has the actual rules.
 pub fn plan(
     conn: &Connection,
     now: i64,
     cfg: &NtfyConfig,
 ) -> rusqlite::Result<Vec<Notification>> {
+    let defaults = Defaults {
+        lead_minutes: cfg.lead_minutes,
+        nag_minutes: cfg.nag_minutes,
+    };
     let mut stmt = conn.prepare_cached(DUE_TASKS)?;
     let rows = stmt.query_map(params![now, cfg.lead_minutes], |r| {
+        let sent = match (r.get(5)?, r.get(6)?) {
+            (Some(due), Some(at)) => Some(Sent { due, at }),
+            _ => None,
+        };
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,
-            r.get::<_, i64>(2)?,
-            Remind::from_raw(r.get(3)?),
-            Nag::from_raw(r.get(4)?),
-            r.get::<_, Option<i64>>(5)?,
-            r.get::<_, Option<i64>>(6)?,
+            Alerts {
+                due: r.get(2)?,
+                remind: Remind::from_raw(r.get(3)?),
+                nag: Nag::from_raw(r.get(4)?),
+                sent,
+            },
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (uuid, title, due, remind, nag, sent_for, last) = row?;
-        // Whatever was sent for an earlier due time no longer counts.
-        let handled = sent_for == Some(due);
-        let nag = nag.resolve(cfg.nag_minutes).map(|m| i64::from(m) * 60);
-        // Nags are timed from the last notification; with reminders off,
-        // from the due time, so the first nag comes one interval late.
-        let since = if handled { last.unwrap_or(due) } else { due };
-        let kind = if !handled && remind.resolve(cfg.lead_minutes).is_some() {
-            // New task, or its due date moved: remind about the new time.
-            Kind::Reminder
-        } else if let Some(nag) = nag
-            && now >= due
-            && now - since >= nag
-        {
-            Kind::Nag
-        } else {
-            continue;
-        };
-        out.push(Notification {
-            uuid,
-            title,
-            due,
-            kind,
-        });
+        let (uuid, title, alerts) = row?;
+        if let Some(kind) = alerts.due_now(now, defaults) {
+            out.push(Notification {
+                uuid,
+                title,
+                due: alerts.due,
+                kind,
+            });
+        }
     }
     Ok(out)
 }

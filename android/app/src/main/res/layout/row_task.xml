@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- " 9 [ ] Take out recycling / today 09:00 · 5h late". -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -6,36 +7,43 @@
     android:gravity="center_vertical"
     android:minHeight="56dp"
     android:orientation="horizontal"
-    android:paddingVertical="4dp">
+    android:paddingStart="8dp"
+    android:paddingEnd="20dp">
 
-    <CheckBox
-        android:id="@+id/done"
-        android:layout_width="wrap_content"
+    <TextView
+        android:id="@+id/id"
+        android:layout_width="32dp"
         android:layout_height="wrap_content"
-        android:contentDescription="Done" />
+        android:gravity="end"
+        android:textColor="@color/faint" />
+
+    <!-- Its own touch target, so a tap on the title edits instead. -->
+    <TextView
+        android:id="@+id/box"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="@drawable/press"
+        android:gravity="center"
+        android:textColor="@color/dim" />
 
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
-        android:orientation="vertical">
+        android:orientation="vertical"
+        android:paddingVertical="6dp">
 
         <TextView
             android:id="@+id/title"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textAppearance="?android:attr/textAppearanceMedium" />
+            android:textSize="15sp" />
 
         <TextView
             android:id="@+id/detail"
+            style="@style/Td.Label"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textAppearance="?android:attr/textAppearanceSmall" />
+            android:layout_marginTop="2dp" />
     </LinearLayout>
-
-    <TextView
-        android:id="@+id/synced"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:paddingHorizontal="8dp" />
 </LinearLayout>

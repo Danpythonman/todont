@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The terminal look agreed with the user (docs/android.md, Phase 6). -->
+<resources>
+    <color name="bg">#FF121212</color>
+    <color name="fg">#FFE8E6E3</color>
+    <color name="dim">#FF9A9A9A</color>
+    <color name="faint">#FF6E6E6E</color>
+    <color name="line">#FF2A2A2A</color>
+    <color name="edge">#FF3A3A3A</color>
+    <color name="field">#FF1E1E1E</color>
+    <!-- Overdue tasks. -->
+    <color name="late">#FFF9A825</color>
+</resources>

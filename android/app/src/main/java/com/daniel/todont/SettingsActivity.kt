@@ -8,11 +8,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
+import android.os.PowerManager
 import android.widget.Button
 import android.widget.EditText
-import android.widget.Spinner
+import android.widget.GridLayout
+import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 
@@ -27,8 +27,8 @@ class SettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
-        setTitle("Settings")
         Core.open(this)
+        findViewById<Button>(R.id.back).setOnClickListener { finish() }
         url = findViewById(R.id.url)
         token = findViewById(R.id.token)
         serverStatus = findViewById(R.id.server_status)
@@ -44,9 +44,10 @@ class SettingsActivity : Activity() {
             Settings.setServer(this, url.text.toString(), token.text.toString())
             if (!Settings.configured(this)) {
                 serverStatus.text = "Sync is off; tasks stay on this phone."
+                showPushStatus()
                 return@setOnClickListener
             }
-            serverStatus.text = "Syncing…"
+            serverStatus.text = "syncing…"
             val warning = if (Settings.url(this).startsWith("http://")) {
                 "\n\nThis address isn't encrypted (http://), so only use it on a network you trust."
             } else ""
@@ -111,12 +112,20 @@ class SettingsActivity : Activity() {
 
     private fun showPushStatus() {
         val pkg = Push.distributor(this)
-        findViewById<TextView>(R.id.push_status).text = when {
-            pkg == null -> "Off. Changes from other devices arrive at the next sync (every 30 minutes, or when you open the app). With the ntfy app installed, they can arrive in seconds."
-            Push.endpoint(this) == null -> "Waiting for $pkg…"
-            else -> "On, through $pkg."
+        // Instant sync only means something with a server.
+        val on = Settings.configured(this)
+        for (v in listOf(R.id.push_status, R.id.push_help, R.id.push)) {
+            findViewById<View>(v).visibility = if (on || pkg != null) View.VISIBLE else View.GONE
         }
-        findViewById<Button>(R.id.push).text = if (pkg == null) "Set up" else "Turn off"
+        findViewById<TextView>(R.id.push_status).text = when {
+            pkg == null -> "[ ] instant sync"
+            Push.endpoint(this) == null -> "[ ] instant sync: waiting for $pkg…"
+            else -> "[x] instant sync, via $pkg"
+        }
+        findViewById<TextView>(R.id.push_help).text = if (pkg == null) {
+            "Without it, changes from other devices arrive every 30 minutes or when you open the app. With the ntfy app, in seconds."
+        } else ""
+        findViewById<Button>(R.id.push).text = if (pkg == null) "set up" else "turn off"
     }
 
     private fun setUpNotifications() {
@@ -135,33 +144,83 @@ class SettingsActivity : Activity() {
         findViewById<Button>(R.id.allow_dnd).setOnClickListener {
             startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
         }
-        findViewById<Button>(R.id.battery).setOnClickListener {
+        val battery = View.OnClickListener {
             startActivity(
                 Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
                     .setData(Uri.fromParts("package", packageName, null))
             )
         }
-        val icon = findViewById<Spinner>(R.id.icon)
-        val color = findViewById<Spinner>(R.id.color)
-        icon.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, NotifIcon.entries.map { it.label })
-        color.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, NotifColor.entries.map { it.label })
-        icon.setSelection(Look.icon(this).ordinal)
-        color.setSelection(Look.color(this).ordinal)
-        val save = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                val changed = icon.selectedItemPosition != Look.icon(this@SettingsActivity).ordinal ||
-                    color.selectedItemPosition != Look.color(this@SettingsActivity).ordinal
-                if (!changed) return
-                Look.set(this@SettingsActivity, NotifIcon.entries[icon.selectedItemPosition], NotifColor.entries[color.selectedItemPosition])
-                // Re-post what's showing in the new look.
-                Notify.repaint(this@SettingsActivity)
-            }
-
-            override fun onNothingSelected(p: AdapterView<*>?) {}
-        }
-        icon.onItemSelectedListener = save
-        color.onItemSelectedListener = save
+        findViewById<Button>(R.id.battery).setOnClickListener(battery)
+        findViewById<Button>(R.id.battery_settings).setOnClickListener(battery)
         findViewById<Button>(R.id.test).setOnClickListener { Notify.test(this) }
+        buildPickers()
+        showLook()
+    }
+
+    /** Swatches for the 10 colors and tiles for the 16 icons. */
+    private fun buildPickers() {
+        val dp = resources.displayMetrics.density
+        val colors = findViewById<GridLayout>(R.id.colors)
+        for (c in NotifColor.entries) {
+            val v = View(this)
+            v.contentDescription = c.label
+            v.setOnClickListener { pick(Look.icon(this), c) }
+            colors.addView(v, cell((44 * dp).toInt(), (6 * dp).toInt()))
+        }
+        val icons = findViewById<GridLayout>(R.id.icons)
+        for (i in NotifIcon.entries) {
+            val v = ImageView(this)
+            v.setImageResource(i.res)
+            v.contentDescription = i.label
+            v.scaleType = ImageView.ScaleType.CENTER
+            v.setOnClickListener { pick(i, Look.color(this)) }
+            icons.addView(v, cell((44 * dp).toInt(), (4 * dp).toInt()))
+        }
+    }
+
+    /** A grid cell that shares the row's width equally. */
+    private fun cell(height: Int, gap: Int) = GridLayout.LayoutParams(
+        GridLayout.spec(GridLayout.UNDEFINED),
+        GridLayout.spec(GridLayout.UNDEFINED, 1f),
+    ).apply {
+        width = 0
+        this.height = height
+        setMargins(0, 0, gap, gap)
+    }
+
+    private fun pick(icon: NotifIcon, color: NotifColor) {
+        if (icon == Look.icon(this) && color == Look.color(this)) return
+        Look.set(this, icon, color)
+        // Re-post what's showing in the new look.
+        Notify.repaint(this)
+        showLook()
+    }
+
+    /** Marks the chosen swatch and icon (reversed, like a chosen option) and the preview. */
+    private fun showLook() {
+        val icon = Look.icon(this)
+        val color = Look.color(this)
+        val dp = resources.displayMetrics.density
+        val fg = getColor(R.color.fg)
+        val bg = getColor(R.color.bg)
+        findViewById<TextView>(R.id.color_label).text = "color: ${color.label.lowercase()}"
+        findViewById<TextView>(R.id.icon_label).text = "icon: ${icon.label.lowercase()}"
+        findViewById<ImageView>(R.id.badge).setImageBitmap(Look.badge(this, (40 * dp).toInt()))
+        val colors = findViewById<GridLayout>(R.id.colors)
+        NotifColor.entries.forEachIndexed { k, c ->
+            colors.getChildAt(k).background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(c.argb)
+                setStroke((2 * dp).toInt(), if (c == color) fg else bg)
+            }
+        }
+        val icons = findViewById<GridLayout>(R.id.icons)
+        NotifIcon.entries.forEachIndexed { k, i ->
+            val v = icons.getChildAt(k) as ImageView
+            val on = i == icon
+            v.setBackgroundResource(R.drawable.chip)
+            v.isSelected = on
+            v.imageTintList = android.content.res.ColorStateList.valueOf(if (on) bg else getColor(R.color.dim))
+        }
     }
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
@@ -170,13 +229,21 @@ class SettingsActivity : Activity() {
         Notify.refresh(this)
     }
 
+    /** "[x] …" when fine; "[ ] … (tap to fix)" in the overdue color when not. */
     private fun showNotificationStatus() {
-        val lines = listOf(
-            if (Notify.canPost(this)) "✓ Notifications are on." else "✗ Notifications are off.",
-            if (Notify.hasDndAccess(this)) "✓ Reminders break through Do Not Disturb."
-            else "✗ Reminders are silenced by Do Not Disturb.",
-        )
-        findViewById<TextView>(R.id.notif_status).text = lines.joinToString("\n")
+        val power = getSystemService(PowerManager::class.java)
+        check(R.id.allow_notifications, Notify.canPost(this), "notifications on")
+        check(R.id.allow_dnd, Notify.hasDndAccess(this), "break through do not disturb")
+        // Samsung's "Unrestricted" battery setting is this exemption.
+        check(R.id.battery, power.isIgnoringBatteryOptimizations(packageName), "battery unrestricted")
+    }
+
+    private fun check(id: Int, ok: Boolean, what: String) {
+        findViewById<Button>(id).apply {
+            text = if (ok) "[x] $what" else "[ ] $what (tap to fix)"
+            setTextColor(getColor(if (ok) R.color.fg else R.color.late))
+            isEnabled = !ok
+        }
     }
 
     /** todont://setup?url=…&token=…, printed by `td config show`. */
@@ -186,7 +253,7 @@ class SettingsActivity : Activity() {
         val t = link.getQueryParameter("token") ?: return
         url.setText(u)
         token.setText(t)
-        serverStatus.text = "Filled in from the setup link. Tap Save and sync."
+        serverStatus.text = "Filled in from the setup link. Tap save and sync."
     }
 
     private fun showDefaults() {

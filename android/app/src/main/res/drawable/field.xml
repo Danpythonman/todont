@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A text field: dark fill, a rule underneath that lights up on focus. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <layer-list>
+            <item><shape><solid android:color="@color/field" /></shape></item>
+            <item android:gravity="bottom" android:height="1dp">
+                <shape><solid android:color="@color/fg" /></shape>
+            </item>
+        </layer-list>
+    </item>
+    <item>
+        <layer-list>
+            <item><shape><solid android:color="@color/field" /></shape></item>
+            <item android:gravity="bottom" android:height="1dp">
+                <shape><solid android:color="@color/edge" /></shape>
+            </item>
+        </layer-list>
+    </item>
+</selector>

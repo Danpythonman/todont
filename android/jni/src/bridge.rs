@@ -342,6 +342,7 @@ fn task(t: &Task, now: &Zoned) -> Value {
         "due": t.due,
         "due_text": due_text(t, now),
         "due_edit": due_edit(t, now),
+        "late": late(t, now),
         "remind": t.remind.to_raw(),
         "nag": t.nag.to_raw(),
         "remind_label": t.remind.label(),
@@ -353,6 +354,12 @@ fn task(t: &Task, now: &Zoned) -> Value {
 fn due_text(t: &Task, now: &Zoned) -> Option<String> {
     let due = Timestamp::from_second(t.due?).ok()?;
     Some(due::describe(due, now))
+}
+
+/// How overdue an open task is ("5h 26m"), for the list; None if it isn't.
+fn late(t: &Task, now: &Zoned) -> Option<String> {
+    let by = now.timestamp().as_second() - t.due?;
+    (!t.done && by > 0).then(|| due::span(by))
 }
 
 /// The due date for the edit form, in a format that parses back exactly
@@ -442,6 +449,7 @@ mod tests {
         assert_eq!(t["title"], "milk");
         assert_eq!(t["due_text"], "tomorrow 17:00");
         assert_eq!(t["remind_label"], "15m before");
+        assert_eq!(t["late"], Value::Null);
         // The edit form's text reads back as the same time.
         let back =
             call(&mut s, json!({"op": "parse_due", "text": t["due_edit"]}));
@@ -464,6 +472,22 @@ mod tests {
         call(&mut s, json!({"op": "remove", "id": id}));
         let r = call(&mut s, json!({"op": "tasks", "all": true}));
         assert_eq!(r["ok"], json!([]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn overdue_tasks_say_how_late() {
+        let (mut s, dir) = opened();
+        let r = call(
+            &mut s,
+            json!({"op": "save", "title": "old", "due": "2020-01-01 09:00",
+                   "remind": null, "nag": null}),
+        );
+        let late = r["ok"]["late"].as_str().unwrap();
+        assert!(late.ends_with('d') || late.contains("d "), "{late}");
+        let id = r["ok"]["id"].as_i64().unwrap();
+        let r = call(&mut s, json!({"op": "done", "id": id, "done": true}));
+        assert_eq!(r["ok"]["late"], Value::Null);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

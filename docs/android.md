@@ -417,3 +417,74 @@ checked) and ntfy.sh:
 
 The release APK is 928 KB. It's arm64 only, so the emulator ran debug
 builds; the release build is for the phone.
+
+### Phase 6: styling
+
+**Sketched with the user first.** The canvas is at
+https://claude.ai/artifact/Tf9AwNVKQnJ2zakK2wJch6. It went through three
+first directions (paper, terminal, color block), then three terminal
+variants, and the user picked the original "B · Terminal". Their
+choices:
+
+- **Dark only.** White monospace text (#E8E6E3) on near-black (#121212).
+  No light theme and no following the system setting.
+- **Tasks look like `td ls`:** the id, then `[ ]` or `[x]`, then the
+  title, with the due date and remind/nag on a dimmer line below.
+- **Buttons are plain words** ("add", "settings", "save"). The TUI's key
+  letters (`a add`) were tried and dropped.
+- **No swipe-to-done,** to avoid accidental swipes, the same reason
+  reminders are sticky. Done is a tap on `[ ]`; tapping the title edits.
+- **Adding opens its own screen** from a full-width "add" button. There
+  is no add box on the list.
+- **The app icon is `[x]`.** It's drawn with strokes, not a font, inside
+  the adaptive icon's safe zone, and also used as the themed
+  (monochrome) icon.
+- **Notifications keep the system font.** Android draws them, and the
+  app doesn't change that.
+
+**Decisions made while building it:**
+
+- **Overdue tasks are amber** (#F9A825): the `[ ]` and the detail line,
+  which reads "today 09:00 · 6h 31m late". The core now sends `late` (the
+  `due::span` of how overdue an open task is) with each task. Amber
+  stays fixed and doesn't follow the notification color; the user
+  approved the mockups with it.
+- **The header's sync status replaces the per-task ✓/○ marks:**
+  "● synced", "⠋ syncing", "○ 2 to send" or "! not synced" (in amber;
+  tapping it shows the error and retries). It's hidden with no server.
+  Tapping it syncs, so there's no Sync button.
+- **"show done (n)" / "hide done"** is a word at the end of the list,
+  hidden when nothing is done.
+- **Remind and nag are rows of options** (`Choices`, a ~70-line wrapping
+  layout, since the platform has none without AndroidX). Labels drop
+  words the heading already says: "15m before" → "15m", "every 1h" →
+  "1h". A value set from `td` that isn't a preset shows as "custom (N)".
+  The edit screen spells out what "default" means right now.
+- **Delete asks in place** ("delete this task?" with delete / keep)
+  instead of a dialog.
+- **The title field takes focus when the screen opens.** Without it,
+  "cancel" got focus and a keyboard space tapped it. The emulator test
+  caught this.
+- **Settings' checks are `[x]` / `[ ]` lines.** A missing one is amber
+  and tapping it fixes it. A new check, "battery unrestricted", uses
+  `isIgnoringBatteryOptimizations`, which is what Samsung's
+  "Unrestricted" sets.
+- **Color and icon are swatch and tile grids** with a preview of a
+  reminder, replacing the dropdowns. Picking re-paints what's showing.
+- **Fonts and size.** Only the system's `monospace`; no bundled font, so
+  no added size. The release APK is 941 KB (was 928 KB).
+- **Known, not fixed:** after an app update or a reboot, restoring the
+  sticky reminders can briefly show a heads-up banner (silent) for the
+  system's automatic notification group. Seen on Android 17; to check
+  on the A52.
+
+**Tested on the emulator:**
+
+- add, with the keyboard up and save visible;
+- edit, with the due date kept exactly;
+- delete, including the confirm step;
+- `[ ]` → done → `[x]` → reopened, each reaching `td` on the laptop;
+- "show done";
+- the overdue line;
+- picking a color and icon, which re-painted the shade;
+- the battery check, which correctly shows the emulator as not exempt.

@@ -74,4 +74,6 @@ class Task(j: JSONObject) {
     val remindLabel: String = j.getString("remind_label")
     val nagLabel: String = j.getString("nag_label")
     val synced = j.getBoolean("synced")
+    /** How overdue an open task is, e.g. "5h 26m"; null if it isn't. */
+    val late: String? = if (j.isNull("late")) null else j.getString("late")
 }

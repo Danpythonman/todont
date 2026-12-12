@@ -5,7 +5,11 @@ use std::{
     cell::Cell,
     io::{self, Stdout},
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicI64, Ordering},
+        mpsc,
+    },
     time::Duration,
 };
 
@@ -669,6 +673,13 @@ impl Syncer {
     fn spawn(path: PathBuf, cfg: SyncConfig) -> Self {
         let (nudges, nudge_rx) = mpsc::channel::<u64>();
         let (result_tx, results) = mpsc::channel();
+        // The cursor of our last sync, for the watcher to wait past.
+        let ours = Arc::new(AtomicI64::new(0));
+        {
+            let (cfg, ours, nudges) =
+                (cfg.clone(), ours.clone(), nudges.clone());
+            std::thread::spawn(move || watch_server(&cfg, &ours, &nudges));
+        }
         std::thread::spawn(move || {
             let mut app = match App::open(&path) {
                 Ok(app) => app,
@@ -680,6 +691,9 @@ impl Syncer {
             let mut generation = 0;
             loop {
                 let r = sync::sync(&mut app, &cfg).map_err(|e| e.to_string());
+                if let Ok((_, cursor)) = app.sync_state() {
+                    ours.store(cursor, Ordering::Relaxed);
+                }
                 if result_tx.send((generation, r)).is_err() {
                     return;
                 }
@@ -730,6 +744,51 @@ impl Syncer {
             match self.results.recv_timeout(left) {
                 Ok((g, _)) => self.covered.set(self.covered.get().max(g)),
                 Err(_) => return,
+            }
+        }
+    }
+}
+
+/// Asks the syncer for a sync whenever the server's cursor moves past
+/// ours, so changes from other devices show up within a second instead of
+/// at the next minute's poll. Holds a `GET /wait` open the whole time.
+///
+/// Ends when the TUI does (the nudge channel closes) or the server has no
+/// `/wait` (todont 0.2.1 and older); the once-a-minute sync carries on
+/// either way. A change made here also moves the cursor, so it costs one
+/// extra sync: cheap, and simpler than telling ours apart.
+fn watch_server(
+    cfg: &SyncConfig,
+    ours: &AtomicI64,
+    nudges: &mpsc::Sender<u64>,
+) {
+    const RETRY: Duration = Duration::from_secs(5);
+    const RETRY_MAX: Duration = Duration::from_secs(60);
+    // The newest cursor already nudged for, so a sync still in flight
+    // isn't asked for again.
+    let mut seen = 0;
+    let mut retry = RETRY;
+    loop {
+        let since = seen.max(ours.load(Ordering::Relaxed));
+        match sync::wait(cfg, since) {
+            Ok(sync::Waited::Cursor(cursor)) => {
+                retry = RETRY;
+                if cursor != since && nudges.send(0).is_err() {
+                    return;
+                }
+                if cursor < since {
+                    // The server was replaced or reset: the sync starts
+                    // over, so give it a moment before waiting again.
+                    std::thread::sleep(RETRY);
+                }
+                seen = cursor;
+            }
+            Ok(sync::Waited::Unsupported) => return,
+            Err(_) => {
+                // Offline or the server restarting: the minute's poll
+                // reports it; just try again later.
+                std::thread::sleep(retry);
+                retry = (retry * 2).min(RETRY_MAX);
             }
         }
     }

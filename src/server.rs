@@ -5,19 +5,20 @@ use std::sync::{Arc, Mutex};
 
 use axum::{
     Json, Router,
-    extract::{Request, State},
+    extract::{Query, Request, State},
     http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
 use rusqlite::{Connection, params};
+use tokio::sync::watch;
 
 use crate::config::Config;
 use crate::{notify, push};
 use todont_core::schedule::Defaults;
 
-use crate::proto::{self, Change, SyncRequest, SyncResponse};
+use crate::proto::{self, Change, SyncRequest, SyncResponse, WaitReply};
 
 const MIGRATIONS: &[&str] = &[
     include_str!("sql/server/schema.sql"),
@@ -142,6 +143,11 @@ pub struct Shared {
     token: String,
     /// Sent with every sync, for clients that notify on their own.
     defaults: Option<Defaults>,
+    /// The newest cursor, watched by `GET /wait`.
+    latest: watch::Sender<i64>,
+    /// Set on shutdown, so waiting requests end instead of holding the
+    /// graceful shutdown up for [`proto::WAIT_SECONDS`].
+    stopping: watch::Sender<bool>,
 }
 
 impl Shared {
@@ -150,17 +156,41 @@ impl Shared {
         token: String,
         defaults: Option<Defaults>,
     ) -> Arc<Self> {
+        let latest = conn
+            .query_row("SELECT COALESCE(MAX(seq), 0) FROM task", [], |r| {
+                r.get(0)
+            })
+            .unwrap_or(0);
         Arc::new(Shared {
             conn: Mutex::new(conn),
             token,
             defaults,
+            latest: watch::Sender::new(latest),
+            stopping: watch::Sender::new(false),
         })
+    }
+
+    /// Wakes `GET /wait` requests that are behind `cursor`.
+    fn advance(&self, cursor: i64) {
+        self.latest.send_if_modified(|latest| {
+            let newer = cursor > *latest;
+            if newer {
+                *latest = cursor;
+            }
+            newer
+        });
+    }
+
+    /// Ends every waiting request now.
+    pub fn stop(&self) {
+        self.stopping.send_replace(true);
     }
 }
 
 pub fn router(state: Arc<Shared>) -> Router {
     Router::new()
         .route("/sync", post(sync))
+        .route("/wait", get(wait))
         // Layers run outermost-last: authenticate, then check versions.
         .route_layer(middleware::from_fn(versions))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth))
@@ -249,6 +279,7 @@ async fn sync(
     Json(req): Json<SyncRequest>,
 ) -> Result<Json<SyncResponse>, StatusCode> {
     let pushed = req.changes.len();
+    let shared = state.clone();
     let result = tokio::task::spawn_blocking(move || {
         let mut conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
         let now = jiff::Timestamp::now().as_second();
@@ -263,6 +294,7 @@ async fn sync(
     .await;
     match result {
         Ok(Ok(resp)) => {
+            shared.advance(resp.cursor);
             if pushed > 0 || !resp.changes.is_empty() {
                 eprintln!(
                     "sync: {pushed} in, {} out, cursor {}",
@@ -281,6 +313,29 @@ async fn sync(
             Err(StatusCode::INTERNAL_SERVER_ERROR)
         }
     }
+}
+
+#[derive(serde::Deserialize)]
+struct WaitQuery {
+    cursor: i64,
+}
+
+/// Answers once the server's cursor is past the client's, or after
+/// [`proto::WAIT_SECONDS`] either way, with the cursor as it stands.
+async fn wait(
+    State(state): State<Arc<Shared>>,
+    Query(q): Query<WaitQuery>,
+) -> Json<WaitReply> {
+    let mut latest = state.latest.subscribe();
+    let mut stopping = state.stopping.subscribe();
+    let limit = std::time::Duration::from_secs(proto::WAIT_SECONDS);
+    tokio::select! {
+        _ = latest.wait_for(|&c| c > q.cursor) => {}
+        _ = stopping.wait_for(|&s| s) => {}
+        _ = tokio::time::sleep(limit) => {}
+    }
+    let cursor = *latest.borrow();
+    Json(WaitReply { cursor })
 }
 
 /// Sends "sync now" to `targets` in the background, so the sync reply
@@ -316,6 +371,7 @@ pub fn run(config: &Config) -> Result<(), ServerError> {
         nag_minutes: n.nag_minutes,
     });
     let state = Shared::new(conn, sc.token.clone(), defaults);
+    let stopper = state.clone();
 
     match &config.ntfy {
         Some(ntfy) => {
@@ -347,7 +403,10 @@ pub fn run(config: &Config) -> Result<(), ServerError> {
         let listener = tokio::net::TcpListener::bind(&sc.listen).await?;
         eprintln!("todont server listening on {}", listener.local_addr()?);
         axum::serve(listener, router(state))
-            .with_graceful_shutdown(shutdown_signal())
+            .with_graceful_shutdown(async move {
+                shutdown_signal().await;
+                stopper.stop();
+            })
             .await
     })?;
     Ok(())
@@ -422,5 +481,27 @@ mod tests {
         let a = push(&mut conn, 0, vec![]).server_id;
         let b = push(&mut conn, 0, vec![]).server_id;
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn stopping_ends_waits_at_once() {
+        let state =
+            Shared::new(open_db_in_memory().unwrap(), "t".into(), None);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let waiting = tokio::spawn(wait(
+                State(state.clone()),
+                Query(WaitQuery { cursor: 0 }),
+            ));
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            assert!(!waiting.is_finished());
+            state.stop();
+            let done = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                waiting,
+            )
+            .await;
+            assert_eq!(done.unwrap().unwrap().0.cursor, 0);
+        });
     }
 }

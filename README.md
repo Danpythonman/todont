@@ -141,7 +141,8 @@ This sets up:
 - **Start at boot:** it starts at boot, with no login needed.
 
 `sudo "$(command -v td)"` is needed because sudo doesn't search
-`~/.cargo/bin`.
+`~/.cargo/bin`. Once installed, though, a plain `sudo td` finds the copy in
+`/usr/local/bin` instead, so to update use the full path, as below.
 
 To check on it, use `systemctl status todont` and
 `journalctl -u todont -f`. `td service uninstall --system` removes the
@@ -212,13 +213,17 @@ cargo install todont
 systemctl --user restart todont   # on the server, if it runs as a service
 ```
 
-For the system-wide service, rerun the install. It copies the new binary
-into place and restarts the service:
+For the system-wide service, rerun the install with the new binary. It
+copies it into place and restarts the service:
 
 ```sh
 cargo install todont
-sudo "$(command -v td)" service install --system
+sudo ~/.cargo/bin/td service install --system
 ```
+
+Give the full path: `sudo td` (or `$(command -v td)`, when `/usr/local/bin`
+comes first in `PATH`) finds the old copy in `/usr/local/bin`, which would
+reinstall itself. If that happens, `td` says so.
 
 Restarting the server is safe. Devices that try to sync meanwhile keep
 their changes and send them next time. Any database changes a new version
@@ -243,6 +248,10 @@ Update the server first, then your devices. Don't downgrade.
   after each CLI change and in the background from the TUI (on start, after
   each edit, every minute, and briefly on quit). If the server can't be
   reached, you get a one-line note and the change goes out next time.
+- **Live TUI.** While the TUI is open it also holds a `GET /wait` request
+  open on the server, which answers as soon as another device changes
+  something (or after 50 s regardless), so the TUI syncs within a second.
+  With a server older than this, it falls back to syncing every minute.
 - **One endpoint.** `POST /sync` carries the client's dirty tasks and the
   last server cursor it saw. The server keeps whichever version of each task
   has the newer `updated` timestamp (last write wins, whole task), then

@@ -25,6 +25,19 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const PROTOCOL_HEADER: &str = "todont-protocol";
 pub const VERSION_HEADER: &str = "todont-version";
 
+/// How long `GET /wait` holds a request open with nothing new before
+/// answering anyway. It stays under the 60 s that reverse proxies such as
+/// nginx allow an idle request by default.
+pub const WAIT_SECONDS: u64 = 50;
+
+/// Reply to `GET /wait?cursor=N`: the server's cursor once it's past `N`,
+/// or after [`WAIT_SECONDS`] if nothing changed. Lets an open client (the
+/// TUI) sync as soon as another device changes something, without push.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WaitReply {
+    pub cursor: i64,
+}
+
 /// Body of a `426 Upgrade Required` reply to a client whose protocol
 /// differs from the server's.
 #[derive(Debug, Serialize, Deserialize)]

@@ -96,6 +96,47 @@ impl VersionNote for Stats {
     }
 }
 
+/// What [`wait`] learned about the server's cursor.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Waited {
+    /// The server's cursor: past the one asked about if something
+    /// changed, otherwise the same (or lower, if the server was replaced).
+    Cursor(i64),
+    /// The server predates `GET /wait` (todont 0.2.1 and older).
+    Unsupported,
+}
+
+/// Blocks until the server's cursor moves past `cursor`, or for at most
+/// [`WAIT_SECONDS`](crate::proto::WAIT_SECONDS).
+pub fn wait(cfg: &SyncConfig, cursor: i64) -> Result<Waited, SyncError> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(
+            Duration::from_secs(crate::proto::WAIT_SECONDS) + TIMEOUT * 2,
+        ))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let url = format!("{}/wait", cfg.server.trim_end_matches('/'));
+    let mut resp = agent
+        .get(&url)
+        .query("cursor", cursor.to_string())
+        .header("Authorization", &format!("Bearer {}", cfg.token))
+        .header(PROTOCOL_HEADER, PROTOCOL.to_string())
+        .header(VERSION_HEADER, VERSION)
+        .call()?;
+    match resp.status().as_u16() {
+        200 => {}
+        // No such route: an older server.
+        404 | 405 => return Ok(Waited::Unsupported),
+        401 => return Err(SyncError::Unauthorized),
+        code => return Err(SyncError::Status(code)),
+    }
+    let body = resp.body_mut().read_to_vec()?;
+    let reply: crate::proto::WaitReply =
+        serde_json::from_slice(&body).map_err(SyncError::BadReply)?;
+    Ok(Waited::Cursor(reply.cursor))
+}
+
 pub fn sync(app: &mut App, cfg: &SyncConfig) -> Result<Stats, SyncError> {
     sync_as(app, cfg, PROTOCOL)
 }
@@ -458,5 +499,49 @@ mod tests {
         assert!(newer.contains("cargo install todont"), "{newer}");
         let older = stats("0.0.1").version_note().unwrap();
         assert!(older.contains("update the server"), "{older}");
+    }
+
+    #[test]
+    fn wait_returns_once_another_device_changes_something() {
+        let cfg = cfg(start_server());
+        let mut laptop = App::open_in_memory().unwrap();
+        let mut phone = App::open_in_memory().unwrap();
+        laptop.add("milk", None).unwrap();
+        sync(&mut laptop, &cfg).unwrap();
+        let (_, cursor) = laptop.sync_state().unwrap();
+
+        // Behind already: answers at once.
+        assert_eq!(wait(&cfg, 0).unwrap(), Waited::Cursor(cursor));
+
+        // Up to date: holds until the phone syncs a change.
+        let waiting = {
+            let cfg = cfg.clone();
+            std::thread::spawn(move || {
+                let started = std::time::Instant::now();
+                (wait(&cfg, cursor).unwrap(), started.elapsed())
+            })
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        sync(&mut phone, &cfg).unwrap(); // Nothing new: no wake-up.
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!waiting.is_finished());
+        phone.add("eggs", None).unwrap();
+        sync(&mut phone, &cfg).unwrap();
+        let (got, took) = waiting.join().unwrap();
+        assert_eq!(got, Waited::Cursor(cursor + 1));
+        assert!(took < Duration::from_secs(5), "{took:?}");
+    }
+
+    #[test]
+    fn wait_on_an_older_server_is_unsupported() {
+        let cfg = cfg(start_with(server::router_like_0_1_0));
+        assert_eq!(wait(&cfg, 0).unwrap(), Waited::Unsupported);
+    }
+
+    #[test]
+    fn wait_needs_the_token() {
+        let mut cfg = cfg(start_server());
+        cfg.token = "wrong".into();
+        assert!(matches!(wait(&cfg, 0), Err(SyncError::Unauthorized)));
     }
 }

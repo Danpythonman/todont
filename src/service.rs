@@ -221,9 +221,58 @@ fn need_root(what: &str) -> Result<(), ServiceError> {
     if is_root() {
         return Ok(());
     }
+    // This very binary, by full path: sudo doesn't search ~/.cargo/bin, and
+    // a bare `sudo td` would find the old copy in /usr/local/bin instead.
+    let exe = std::env::current_exe()
+        .and_then(|e| e.canonicalize())
+        .map(|e| e.display().to_string())
+        .unwrap_or_else(|_| "td".into());
     Err(ServiceError::Unsupported(format!(
-        "{what} needs root; run:\n  sudo \"$(command -v td)\" {what}"
+        "{what} needs root; run:\n  sudo \"{exe}\" {what}"
     )))
+}
+
+/// Where the user who ran sudo keeps `cargo install`ed binaries:
+/// `~/.cargo/bin/td`, if it's there.
+fn sudo_users_cargo_td() -> Option<PathBuf> {
+    let user = std::env::var("SUDO_USER").ok()?;
+    let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
+    let home = passwd.lines().find_map(|l| {
+        let f: Vec<&str> = l.split(':').collect();
+        (f.len() > 5 && f[0] == user).then(|| f[5].to_owned())
+    })?;
+    let td = Path::new(&home).join(".cargo/bin/td");
+    td.is_file().then_some(td)
+}
+
+/// What to say when `td service install --system` was run from the
+/// installed copy itself, so there was nothing new to copy. That's what
+/// happens after `cargo install` when sudo (or PATH order) finds
+/// /usr/local/bin/td first: the service is "updated" to the old version.
+fn reinstalled_note(newer: Option<&Path>) -> String {
+    let fix = match newer {
+        Some(td) => format!(
+            "A different td is at {}; to install that one, run:\n  \
+             sudo \"{}\" service install --system",
+            td.display(),
+            td.display()
+        ),
+        None => "To update, run the td that `cargo install` built, by its \
+                 full path:\n  sudo ~/.cargo/bin/td service install --system"
+            .into(),
+    };
+    format!(
+        "note: this is the installed copy ({SYSTEM_BIN}), so the service \
+         keeps the version it had.\n{fix}"
+    )
+}
+
+/// Whether two files have the same bytes.
+fn same_contents(a: &Path, b: &Path) -> bool {
+    match (std::fs::read(a), std::fs::read(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 /// The system service can only write under /var/lib/todont.
@@ -288,7 +337,13 @@ pub fn install(config: &Config, scope: Scope) -> Result<(), ServiceError> {
             check_system_db(config)?;
             let unit = system_unit(&config_path)?;
             let from = install_binary()?;
-            println!("Copied {} to {SYSTEM_BIN}", from.display());
+            if from == Path::new(SYSTEM_BIN) {
+                let newer = sudo_users_cargo_td()
+                    .filter(|td| !same_contents(td, &from));
+                println!("{}\n", reinstalled_note(newer.as_deref()));
+            } else {
+                println!("Copied {} to {SYSTEM_BIN}", from.display());
+            }
             (unit, PathBuf::from(SYSTEM_BIN))
         }
     };
@@ -342,7 +397,7 @@ pub fn install(config: &Config, scope: Scope) -> Result<(), ServiceError> {
         }
         Scope::System => println!(
             "  update:  cargo install todont && \
-             sudo \"$(command -v td)\" service install --system"
+             sudo ~/.cargo/bin/td service install --system"
         ),
     }
     Ok(())
@@ -435,6 +490,20 @@ mod tests {
                 .unwrap_err()
                 .to_string();
         assert!(err.contains("db = \"/var/lib/todont/server.db\""), "{err}");
+    }
+
+    #[test]
+    fn reinstalling_the_installed_copy_says_how_to_update() {
+        let note = reinstalled_note(Some(Path::new("/home/d/.cargo/bin/td")));
+        assert!(note.contains("keeps the version it had"), "{note}");
+        assert!(
+            note.contains(
+                "sudo \"/home/d/.cargo/bin/td\" service install --system"
+            ),
+            "{note}"
+        );
+        let note = reinstalled_note(None);
+        assert!(note.contains("sudo ~/.cargo/bin/td service"), "{note}");
     }
 
     #[test]
